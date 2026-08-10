@@ -149,34 +149,23 @@ configure_rails(Bus, Config) ->
         Error -> Error
     end.
 
-apply_rail_actions(_Bus, []) ->
-    ok;
-apply_rail_actions(Bus, [{enabled, ldoio, true} | Rest]) ->
-    case apowers_bus:update_register(Bus, ?GPIO0_CONTROL, 16#07, 16#02) of
-        ok -> apply_rail_actions(Bus, Rest);
-        Error -> Error
-    end;
-apply_rail_actions(Bus, [{enabled, ldoio, false} | Rest]) ->
-    case apowers_bus:update_register(Bus, ?GPIO0_CONTROL, 16#07, 0) of
-        ok -> apply_rail_actions(Bus, Rest);
-        Error -> Error
-    end;
-apply_rail_actions(Bus, [{enabled, Rail, Enabled} | Rest]) ->
-    case apowers_axp19x_registers:set_output_enabled(Bus, Rail, Enabled) of
-        ok -> apply_rail_actions(Bus, Rest);
-        Error -> Error
-    end;
-apply_rail_actions(Bus, [{voltage_mv, ldoio, Millivolts} | Rest]) ->
+apply_rail_actions(Bus, Actions) ->
+    apowers_config:execute(rails, [
+        {Action, fun() -> apply_rail_action(Bus, Action) end}
+     || Action <- Actions
+    ]).
+
+apply_rail_action(Bus, {enabled, ldoio, true}) ->
+    apowers_bus:update_register(Bus, ?GPIO0_CONTROL, 16#07, 16#02);
+apply_rail_action(Bus, {enabled, ldoio, false}) ->
+    apowers_bus:update_register(Bus, ?GPIO0_CONTROL, 16#07, 0);
+apply_rail_action(Bus, {enabled, Rail, Enabled}) ->
+    apowers_axp19x_registers:set_output_enabled(Bus, Rail, Enabled);
+apply_rail_action(Bus, {voltage_mv, ldoio, Millivolts}) ->
     Bits = ((Millivolts - 1800) div 100) bsl 4,
-    case apowers_bus:update_register(Bus, ?GPIO0_VOLTAGE, 16#F0, Bits) of
-        ok -> apply_rail_actions(Bus, Rest);
-        Error -> Error
-    end;
-apply_rail_actions(Bus, [{voltage_mv, Rail, Millivolts} | Rest]) ->
-    case apowers_axp19x_registers:set_output_voltage(Bus, Rail, Millivolts) of
-        ok -> apply_rail_actions(Bus, Rest);
-        Error -> Error
-    end.
+    apowers_bus:update_register(Bus, ?GPIO0_VOLTAGE, 16#F0, Bits);
+apply_rail_action(Bus, {voltage_mv, Rail, Millivolts}) ->
+    apowers_axp19x_registers:set_output_voltage(Bus, Rail, Millivolts).
 
 rail_capabilities() ->
     #{

@@ -201,23 +201,18 @@ configure_rails(Bus, Config) ->
         Error -> Error
     end.
 
-apply_rail_actions(_Bus, []) ->
-    ok;
-apply_rail_actions(Bus, [{enabled, Rail, Enabled} | Rest]) ->
-    case set_rail_enabled(Bus, Rail, Enabled) of
-        ok -> apply_rail_actions(Bus, Rest);
-        Error -> Error
-    end;
-apply_rail_actions(Bus, [{mode, Rail, Mode} | Rest]) ->
-    case set_rail_mode(Bus, Rail, Mode) of
-        ok -> apply_rail_actions(Bus, Rest);
-        Error -> Error
-    end;
-apply_rail_actions(Bus, [{voltage_mv, Rail, Millivolts} | Rest]) ->
-    case set_rail_voltage(Bus, Rail, Millivolts) of
-        ok -> apply_rail_actions(Bus, Rest);
-        Error -> Error
-    end.
+apply_rail_actions(Bus, Actions) ->
+    apowers_config:execute(rails, [
+        {Action, fun() -> apply_rail_action(Bus, Action) end}
+     || Action <- Actions
+    ]).
+
+apply_rail_action(Bus, {enabled, Rail, Enabled}) ->
+    set_rail_enabled(Bus, Rail, Enabled);
+apply_rail_action(Bus, {mode, Rail, Mode}) ->
+    set_rail_mode(Bus, Rail, Mode);
+apply_rail_action(Bus, {voltage_mv, Rail, Millivolts}) ->
+    set_rail_voltage(Bus, Rail, Millivolts).
 
 set_rail_enabled(Bus, ldoio, true) ->
     apowers_bus:update_register(Bus, ?GPIO0_CONTROL, 16#07, 16#02);

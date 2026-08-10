@@ -315,22 +315,12 @@ configure_charger_valid(Bus, Config) ->
 
 apply_charger_registers(Bus, Old1, Old2, New1, New2) ->
     Disabled1 = New1 band 16#7F,
-    case write_if_changed(Bus, ?CHARGE_CONTROL1, Old1, Disabled1) of
-        ok ->
-            case write_if_changed(Bus, ?CHARGE_CONTROL2, Old2, New2) of
-                ok ->
-                    case write_if_changed(Bus, ?CHARGE_CONTROL1, Disabled1, New1) of
-                        ok ->
-                            ok;
-                        {error, Reason} ->
-                            {error, {charger_configuration_incomplete, charging_disabled, Reason}}
-                    end;
-                {error, Reason} ->
-                    {error, {charger_configuration_incomplete, charging_disabled, Reason}}
-            end;
-        Error ->
-            Error
-    end.
+    Actions = changed_register_actions(Bus, [
+        {charger_control_disabled, ?CHARGE_CONTROL1, Old1, Disabled1},
+        {charger_timing, ?CHARGE_CONTROL2, Old2, New2},
+        {charger_enabled_state, ?CHARGE_CONTROL1, Disabled1, New1}
+    ]),
+    apowers_config:execute(charger, Actions).
 
 charger_control1(Old, Config) ->
     CurrentBits = charge_current_bits(maps:get(current_ma, Config, charge_current(Old))),
@@ -548,42 +538,43 @@ configure_adc_valid(Bus, Config) ->
     case read_registers(Bus, ?ADC_ENABLE1, 3) of
         {ok, <<Old1:8, Old2:8, OldRate:8>>} ->
             NewRate = adc_rate_register(OldRate, Config),
-            case guard_adc_rate_change(Bus, OldRate, NewRate, Config) of
-                ok -> apply_adc_registers(Bus, Old1, Old2, OldRate, NewRate, Config);
-                Error -> Error
+            case adc_guard_actions(Bus, OldRate, NewRate, Config) of
+                {ok, GuardActions} ->
+                    apply_adc_registers(
+                        Bus, Old1, Old2, OldRate, NewRate, Config, GuardActions
+                    );
+                Error ->
+                    Error
             end;
         Error ->
             Error
     end.
 
-guard_adc_rate_change(_Bus, OldRate, NewRate, _Config) when
+adc_guard_actions(_Bus, OldRate, NewRate, _Config) when
     (OldRate band 16#C0) =:= (NewRate band 16#C0)
 ->
-    ok;
-guard_adc_rate_change(Bus, _OldRate, _NewRate, Config) ->
+    {ok, []};
+adc_guard_actions(Bus, _OldRate, _NewRate, Config) ->
     case read_coulomb_raw(Bus) of
         {ok, 0, 0} ->
-            ok;
+            {ok, []};
         {ok, _Charge, _Discharge} ->
             case maps:get(reset_coulomb, Config, false) of
-                true -> clear_coulomb_counter(Bus);
+                true -> {ok, [{reset_coulomb_counter, fun() -> clear_coulomb_counter(Bus) end}]};
                 false -> {error, {coulomb_counter_not_empty, clear_or_set_reset_coulomb}}
             end;
         Error ->
             Error
     end.
 
-apply_adc_registers(Bus, Old1, Old2, OldRate, NewRate, Config) ->
+apply_adc_registers(Bus, Old1, Old2, OldRate, NewRate, Config, GuardActions) ->
     {New1, New2} = adc_enable_registers(Old1, Old2, maps:find(channels, Config)),
-    case write_if_changed(Bus, ?ADC_ENABLE1, Old1, New1) of
-        ok ->
-            case write_if_changed(Bus, ?ADC_ENABLE2, Old2, New2) of
-                ok -> write_if_changed(Bus, ?ADC_RATE, OldRate, NewRate);
-                Error -> Error
-            end;
-        Error ->
-            Error
-    end.
+    RegisterActions = changed_register_actions(Bus, [
+        {adc_channels_primary, ?ADC_ENABLE1, Old1, New1},
+        {adc_channels_secondary, ?ADC_ENABLE2, Old2, New2},
+        {adc_rate, ?ADC_RATE, OldRate, NewRate}
+    ]),
+    apowers_config:execute(adc, GuardActions ++ RegisterActions).
 
 validate_adc_config(Config) ->
     Allowed = [channels, sample_rate_hz, reset_coulomb, ts_current_ua, ts_mode, ts_current_output],
@@ -906,11 +897,13 @@ configure_power_valid(Bus, Config) ->
             NewPowerDown = power_down_register(OldPowerDown, Config),
             NewOffControl = power_off_register(OldOffControl, Config),
             NewTemperature = temperature_control_register(OldTemperature, Config),
-            apply_power_registers(Bus, [
-                {?POWER_DOWN_VOLTAGE, OldPowerDown, NewPowerDown},
-                {?POWER_OFF_CONTROL, OldOffControl, NewOffControl},
-                {?OVER_TEMPERATURE_CONTROL, OldTemperature, NewTemperature}
-            ]);
+            Actions = changed_register_actions(Bus, [
+                {power_down_voltage, ?POWER_DOWN_VOLTAGE, OldPowerDown, NewPowerDown},
+                {battery_detection, ?POWER_OFF_CONTROL, OldOffControl, NewOffControl},
+                {over_temperature_shutdown, ?OVER_TEMPERATURE_CONTROL, OldTemperature,
+                    NewTemperature}
+            ]),
+            apowers_config:execute(power, Actions);
         Error ->
             Error
     end.
@@ -926,14 +919,6 @@ power_off_register(Old, Config) ->
 temperature_control_register(Old, Config) ->
     Enabled = maps:get(over_temperature_shutdown_enabled, Config, bit(Old, 16#04)),
     (Old band (bnot 16#04)) bor enabled_bits(Enabled, 16#04).
-
-apply_power_registers(_Bus, []) ->
-    ok;
-apply_power_registers(Bus, [{Register, Old, New} | Rest]) ->
-    case write_if_changed(Bus, Register, Old, New) of
-        ok -> apply_power_registers(Bus, Rest);
-        {error, Reason} -> {error, {power_configuration_incomplete, Reason}}
-    end.
 
 initial_coulomb_state(Bus) ->
     case read_register(Bus, ?COULOMB_CONTROL) of
@@ -1189,6 +1174,16 @@ decode_adc(High, Low, LowBits) ->
 
 write_if_changed(_Bus, _Register, Value, Value) -> ok;
 write_if_changed(Bus, Register, _Old, New) -> write_register(Bus, Register, New).
+
+changed_register_actions(_Bus, []) ->
+    [];
+changed_register_actions(Bus, [{_Action, _Register, Value, Value} | Rest]) ->
+    changed_register_actions(Bus, Rest);
+changed_register_actions(Bus, [{Action, Register, _Old, New} | Rest]) ->
+    [
+        {Action, fun() -> write_register(Bus, Register, New) end}
+        | changed_register_actions(Bus, Rest)
+    ].
 
 update_register(Bus, Register, Mask, Value) ->
     case read_register(Bus, Register) of

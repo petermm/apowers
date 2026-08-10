@@ -9,7 +9,8 @@
     register/3,
     put_register/4,
     operations/1,
-    fail_next_reads/4
+    fail_next_reads/4,
+    fail_next_writes/4
 ]).
 
 start(Devices) ->
@@ -17,7 +18,8 @@ start(Devices) ->
     true = ets:insert(Table, [
         {devices, Devices},
         {operations, []},
-        {read_failures, #{}}
+        {read_failures, #{}},
+        {write_failures, #{}}
     ]),
     Table.
 
@@ -50,15 +52,26 @@ read(Table, Address, Register, Count) ->
     end.
 
 write(Table, Address, <<Register:8, Value:8>>) ->
-    Devices = lookup(Table, devices),
-    case maps:find(Address, Devices) of
-        {ok, Registers} ->
-            NewRegisters = apply_write(Registers, Register, Value),
-            true = ets:insert(Table, {devices, maps:put(Address, NewRegisters, Devices)}),
-            record_operation(Table, {write, Address, Register, Value}),
-            ok;
-        error ->
-            {error, nack}
+    FailureKey = {Address, Register},
+    Failures = lookup(Table, write_failures),
+    case maps:get(FailureKey, Failures, 0) of
+        Remaining when Remaining > 0 ->
+            true = ets:insert(
+                Table, {write_failures, maps:put(FailureKey, Remaining - 1, Failures)}
+            ),
+            record_operation(Table, {write_error, Address, Register, Value}),
+            {error, simulated_i2c_failure};
+        _ ->
+            Devices = lookup(Table, devices),
+            case maps:find(Address, Devices) of
+                {ok, Registers} ->
+                    NewRegisters = apply_write(Registers, Register, Value),
+                    true = ets:insert(Table, {devices, maps:put(Address, NewRegisters, Devices)}),
+                    record_operation(Table, {write, Address, Register, Value}),
+                    ok;
+                error ->
+                    {error, nack}
+            end
     end.
 
 register(Table, Address, Register) ->
@@ -78,6 +91,13 @@ operations(Table) ->
 fail_next_reads(Table, Address, Register, Count) ->
     Failures = lookup(Table, read_failures),
     true = ets:insert(Table, {read_failures, maps:put({Address, Register}, Count, Failures)}),
+    ok.
+
+fail_next_writes(Table, Address, Register, Count) ->
+    Failures = lookup(Table, write_failures),
+    true = ets:insert(Table, {
+        write_failures, maps:put({Address, Register}, Count, Failures)
+    }),
     ok.
 
 record_operation(Table, Operation) ->

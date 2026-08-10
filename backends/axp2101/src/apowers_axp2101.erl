@@ -221,18 +221,16 @@ configure_rails(Bus, Config) ->
         Error -> Error
     end.
 
-apply_rail_actions(_Bus, []) ->
-    ok;
-apply_rail_actions(Bus, [{enabled, Rail, Enabled} | Rest]) ->
-    case set_rail_enabled(Bus, Rail, Enabled) of
-        ok -> apply_rail_actions(Bus, Rest);
-        Error -> Error
-    end;
-apply_rail_actions(Bus, [{voltage_mv, Rail, Millivolts} | Rest]) ->
-    case set_rail_voltage(Bus, Rail, Millivolts) of
-        ok -> apply_rail_actions(Bus, Rest);
-        Error -> Error
-    end.
+apply_rail_actions(Bus, Actions) ->
+    apowers_config:execute(rails, [
+        {Action, fun() -> apply_rail_action(Bus, Action) end}
+     || Action <- Actions
+    ]).
+
+apply_rail_action(Bus, {enabled, Rail, Enabled}) ->
+    set_rail_enabled(Bus, Rail, Enabled);
+apply_rail_action(Bus, {voltage_mv, Rail, Millivolts}) ->
+    set_rail_voltage(Bus, Rail, Millivolts).
 
 set_rail_enabled(Bus, Rail, Enabled) ->
     case rail_enable_spec(Rail) of
@@ -415,31 +413,41 @@ validate_charge_target(Config) ->
             end
     end.
 
+apply_charger(_Bus, Config) when map_size(Config) =:= 0 ->
+    ok;
 apply_charger(Bus, Config) ->
     case read_charger_registers(Bus) of
         {ok, Control, Precharge, Current, Termination, Target} ->
             WasEnabled = bit(Control, 16#02),
             FinalEnabled = maps:get(enabled, Config, WasEnabled),
-            case apowers_bus:update_register(Bus, ?CHARGE_CONTROL, 16#02, 0) of
-                ok ->
-                    Writes = [
-                        {?PRECHARGE_CURRENT, Precharge, precharge_register(Precharge, Config)},
-                        {?CHARGE_CURRENT, Current, charge_current_register(Current, Config)},
-                        {?TERMINATION_CURRENT, Termination,
-                            termination_register(Termination, Config)},
-                        {?CHARGE_TARGET, Target, charge_target_register(Target, Config)}
-                    ],
-                    case write_changed(Bus, Writes) of
-                        ok ->
-                            apowers_bus:update_register(
-                                Bus, ?CHARGE_CONTROL, 16#02, bool_bits(FinalEnabled, 16#02)
-                            );
-                        Error ->
-                            Error
-                    end;
-                Error ->
-                    Error
-            end;
+            DisabledControl = Control band (bnot 16#02),
+            FinalControl = DisabledControl bor bool_bits(FinalEnabled, 16#02),
+            SettingActions = changed_register_actions(Bus, [
+                {precharge_current, ?PRECHARGE_CURRENT, Precharge,
+                    precharge_register(Precharge, Config)},
+                {charge_current, ?CHARGE_CURRENT, Current,
+                    charge_current_register(Current, Config)},
+                {termination, ?TERMINATION_CURRENT, Termination,
+                    termination_register(Termination, Config)},
+                {target_voltage, ?CHARGE_TARGET, Target, charge_target_register(Target, Config)}
+            ]),
+            Actions =
+                case SettingActions of
+                    [] ->
+                        changed_register_actions(Bus, [
+                            {charger_enabled_state, ?CHARGE_CONTROL, Control, FinalControl}
+                        ]);
+                    [_ | _] ->
+                        changed_register_actions(Bus, [
+                            {charger_control_disabled, ?CHARGE_CONTROL, Control, DisabledControl}
+                        ]) ++
+                            SettingActions ++
+                            changed_register_actions(Bus, [
+                                {charger_enabled_state, ?CHARGE_CONTROL, DisabledControl,
+                                    FinalControl}
+                            ])
+                end,
+            apowers_config:execute(charger, Actions);
         Error ->
             Error
     end.
@@ -468,15 +476,15 @@ charge_target_register(Old, Config) ->
         {ok, Value} -> (Old band 16#F8) bor encode_charge_target(Value)
     end.
 
-write_changed(_Bus, []) ->
-    ok;
-write_changed(Bus, [{_Register, Value, Value} | Rest]) ->
-    write_changed(Bus, Rest);
-write_changed(Bus, [{Register, _Old, New} | Rest]) ->
-    case apowers_bus:write_register(Bus, Register, New) of
-        ok -> write_changed(Bus, Rest);
-        Error -> Error
-    end.
+changed_register_actions(_Bus, []) ->
+    [];
+changed_register_actions(Bus, [{_Action, _Register, Value, Value} | Rest]) ->
+    changed_register_actions(Bus, Rest);
+changed_register_actions(Bus, [{Action, Register, _Old, New} | Rest]) ->
+    [
+        {Action, fun() -> apowers_bus:write_register(Bus, Register, New) end}
+        | changed_register_actions(Bus, Rest)
+    ].
 
 charge_currents() -> [0, 100, 125, 150, 175, 200, 300, 400, 500, 600, 700, 800, 900, 1000].
 encode_charge_current(0) -> 0;
@@ -741,7 +749,7 @@ configure_power(_Bus, Config) ->
     {error, {invalid_power_configuration, Config}}.
 
 apply_power(Bus, Config) ->
-    Actions = [
+    Specs = [
         {power_down_voltage_mv, ?POWER_DOWN_VOLTAGE, 16#07, fun(Value) ->
             (Value - 2600) div 100
         end},
@@ -750,20 +758,12 @@ apply_power(Bus, Config) ->
             bool_bits(Value, 16#04)
         end}
     ],
-    apply_config_actions(Bus, Config, Actions).
-
-apply_config_actions(_Bus, _Config, []) ->
-    ok;
-apply_config_actions(Bus, Config, [{Key, Register, Mask, Convert} | Rest]) ->
-    case maps:find(Key, Config) of
-        error ->
-            apply_config_actions(Bus, Config, Rest);
-        {ok, Value} ->
-            case apowers_bus:update_register(Bus, Register, Mask, Convert(Value)) of
-                ok -> apply_config_actions(Bus, Config, Rest);
-                Error -> Error
-            end
-    end.
+    Actions = [
+        {Key, fun() -> apowers_bus:update_register(Bus, Register, Mask, Convert(Value)) end}
+     || {Key, Register, Mask, Convert} <- Specs,
+        {ok, Value} <- [maps:find(Key, Config)]
+    ],
+    apowers_config:execute(power, Actions).
 
 read_interrupts(Bus, Kind) ->
     Start =

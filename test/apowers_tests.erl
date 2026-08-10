@@ -340,6 +340,48 @@ axp19x_ts_measurement_test() ->
         [{16#34, axp192(), axp192}, {16#35, axp202(), axp202}]
     ).
 
+axp19x_partial_write_reporting_test() ->
+    with_pmic(16#34, (axp192())#{16#90 := 0}, axp192, fun(Pmic, Table) ->
+        ok = apowers_test_transport:fail_next_writes(Table, 16#34, 16#90, 3),
+        assert_incomplete(
+            rails,
+            [{voltage_mv, ldoio, 3000}],
+            {enabled, ldoio, true},
+            apowers:configure_rails(Pmic, #{ldoio => #{enabled => true, voltage_mv => 3000}})
+        )
+    end),
+    with_pmic(16#34, axp192(), axp192, fun(Pmic, Table) ->
+        ok = apowers_test_transport:fail_next_writes(Table, 16#34, 16#34, 3),
+        assert_incomplete(
+            charger,
+            [charger_control_disabled],
+            charger_timing,
+            apowers:configure_charger(Pmic, #{
+                current_ma => 100, target_mv => 4100, precharge_timeout_min => 50
+            })
+        )
+    end),
+    with_pmic(16#34, axp192(), axp192, fun(Pmic, Table) ->
+        ok = apowers_test_transport:fail_next_writes(Table, 16#34, 16#83, 3),
+        assert_incomplete(
+            adc,
+            [adc_channels_primary],
+            adc_channels_secondary,
+            apowers:configure_adc(Pmic, #{channels => [battery_voltage]})
+        )
+    end),
+    with_pmic(16#34, axp192(), axp192, fun(Pmic, Table) ->
+        ok = apowers_test_transport:fail_next_writes(Table, 16#34, 16#32, 3),
+        assert_incomplete(
+            power,
+            [power_down_voltage],
+            battery_detection,
+            apowers:configure_power(Pmic, #{
+                power_down_voltage_mv => 3000, battery_detection_enabled => false
+            })
+        )
+    end).
+
 axp2101_rails_test() ->
     with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
         {ok, #{rails := Capabilities}} = apowers:capabilities(Pmic),
@@ -434,6 +476,37 @@ axp2101_adc_sleep_and_interrupt_test() ->
         ?assertEqual(1, apowers_test_transport:register(Table, 16#34, 16#26) band 1)
     end).
 
+axp2101_partial_write_reporting_test() ->
+    with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
+        ok = apowers_test_transport:fail_next_writes(Table, 16#34, 16#80, 3),
+        assert_incomplete(
+            rails,
+            [{voltage_mv, dcdc2, 1200}],
+            {enabled, dcdc2, true},
+            apowers:configure_rails(Pmic, #{dcdc2 => #{enabled => true, voltage_mv => 1200}})
+        )
+    end),
+    with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
+        ok = apowers_test_transport:fail_next_writes(Table, 16#34, 16#62, 3),
+        assert_incomplete(
+            charger,
+            [charger_control_disabled],
+            charge_current,
+            apowers:configure_charger(Pmic, #{current_ma => 200, target_mv => 4200})
+        )
+    end),
+    with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
+        ok = apowers_test_transport:fail_next_writes(Table, 16#34, 16#68, 3),
+        assert_incomplete(
+            power,
+            [power_down_voltage_mv],
+            battery_detection_enabled,
+            apowers:configure_power(Pmic, #{
+                power_down_voltage_mv => 3100, battery_detection_enabled => false
+            })
+        )
+    end).
+
 unknown_chip_is_non_destructive_test() ->
     Table = apowers_test_transport:start(#{16#34 => #{16#03 => 16#99}}),
     PreviousTrapExit = process_flag(trap_exit, true),
@@ -466,6 +539,17 @@ battery_estimator_test() ->
     ?assertMatch(
         {ok, Percent} when Percent > 0 andalso Percent < 100,
         apowers_battery:estimate_percent(3800)
+    ).
+
+assert_incomplete(Area, Completed, Failed, Result) ->
+    ?assertEqual(
+        {error,
+            {configuration_incomplete, Area, #{
+                completed => Completed,
+                failed => Failed,
+                reason => simulated_i2c_failure
+            }}},
+        Result
     ).
 
 with_pmic(Address, Registers, Model, Test) ->

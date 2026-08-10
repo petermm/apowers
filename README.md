@@ -147,6 +147,18 @@ end.
 All calls return `ok`, `{ok, Value}`, or `{error, Reason}`. Configuration maps
 reject unknown keys and invalid values before applying them.
 
+If a transport error interrupts an ordered multi-register update, APowers does
+not guess that rollback is safe. It reports the completed and failed actions so
+the caller can read the affected state and decide how to recover:
+
+```erlang
+{error, {configuration_incomplete, rails, #{
+    completed := CompletedActions,
+    failed := FailedAction,
+    reason := TransportReason
+}}} = apowers:configure_rails(Pmic, RailConfig).
+```
+
 ## Rails and charging safety
 
 ```erlang

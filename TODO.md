@@ -14,7 +14,7 @@ register-level tests cover it, and the public documentation describes it.
   enable/disable control.
 - [x] Add sleep control for AXP192 and AXP202.
 - [x] Expose the AXP192/AXP202 TS-pin ADC result with raw and converted units.
-- [ ] Define and test partial-write error reporting for multi-register rail,
+- [x] Define and test partial-write error reporting for multi-register rail,
   charger, ADC, and power-policy updates.
 
 ## P0 - hardware validation

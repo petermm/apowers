@@ -47,6 +47,8 @@
     watchdog/1,
     configure_watchdog/2,
     feed_watchdog/1,
+    battery_thresholds/1,
+    configure_battery_thresholds/2,
     gpio/2,
     configure_gpio/3,
     set_gpio_output/3,
@@ -238,6 +240,13 @@ configure_watchdog(Device, Config) -> call(Device, {configure_watchdog, Config})
 -spec feed_watchdog(device()) -> ok | {error, term()}.
 feed_watchdog(Device) -> call(Device, feed_watchdog).
 
+-spec battery_thresholds(device()) -> {ok, map()} | {error, term()}.
+battery_thresholds(Device) -> call(Device, battery_thresholds).
+
+-spec configure_battery_thresholds(device(), map()) -> ok | {error, term()}.
+configure_battery_thresholds(Device, Config) ->
+    call(Device, {configure_battery_thresholds, Config}).
+
 -spec gpio(device(), gpio_pin()) -> {ok, map()} | {error, term()}.
 gpio(Device, Pin) -> call(Device, {gpio, Pin}).
 
@@ -388,6 +397,10 @@ handle_call({configure_watchdog, _Config} = Request, _From, State) ->
     dispatch_if_capable(watchdog, Request, State);
 handle_call(feed_watchdog = Request, _From, State) ->
     dispatch_if_capable(watchdog, Request, State);
+handle_call(battery_thresholds = Request, _From, State) ->
+    dispatch_if_capable(battery_thresholds, Request, State);
+handle_call({configure_battery_thresholds, _Config} = Request, _From, State) ->
+    dispatch_if_capable(battery_thresholds, Request, State);
 handle_call(reset = Request, _From, State) ->
     dispatch_if_feature(reset, Request, State);
 handle_call(wakeup = Request, _From, State) ->

@@ -12,6 +12,7 @@
 -define(BATFET_CONTROL, 16#12).
 -define(CHARGE_CONTROL, 16#18).
 -define(WATCHDOG_CONTROL, 16#19).
+-define(LOW_BATTERY_THRESHOLDS, 16#1A).
 -define(INPUT_VOLTAGE_LIMIT, 16#15).
 -define(INPUT_CURRENT_LIMIT, 16#16).
 -define(POWER_OFF_ENABLE, 16#22).
@@ -57,6 +58,7 @@ capabilities() ->
         charging_led => #{modes => charging_led_modes()},
         batfet => #{power_off_on_battery_enabled => true},
         watchdog => watchdog_capabilities(),
+        battery_thresholds => battery_threshold_capabilities(),
         adc => #{channels => adc_channels()},
         measurements => [battery_voltage, battery_percent, vbus, system_voltage, temperature, ts],
         interrupts => interrupt_events(),
@@ -64,6 +66,7 @@ capabilities() ->
             adc,
             battery_detection,
             battery_percent,
+            battery_thresholds,
             batfet,
             charger,
             charging_led,
@@ -149,6 +152,10 @@ handle_request({configure_watchdog, Config}, Bus, State) ->
     result(configure_watchdog(Bus, Config), State);
 handle_request(feed_watchdog, Bus, State) ->
     result(feed_watchdog(Bus), State);
+handle_request(battery_thresholds, Bus, State) ->
+    result(battery_thresholds(Bus), State);
+handle_request({configure_battery_thresholds, Config}, Bus, State) ->
+    result(configure_battery_thresholds(Bus, Config), State);
 handle_request(timer, _Bus, State) ->
     {{error, {unsupported, timer}}, State};
 handle_request({configure_timer, _Config}, _Bus, State) ->
@@ -412,6 +419,61 @@ watchdog_action_bits(interrupt_only) -> 0;
 watchdog_action_bits(interrupt_and_system_reset) -> 1;
 watchdog_action_bits(interrupt_reset_and_pull_pwrok) -> 2;
 watchdog_action_bits(interrupt_reset_and_power_cycle_outputs) -> 3.
+
+battery_thresholds(Bus) ->
+    case apowers_bus:read_register(Bus, ?LOW_BATTERY_THRESHOLDS) of
+        {ok, Register} ->
+            {ok, #{
+                warning_percent => 5 + ((Register band 16#F0) bsr 4),
+                shutdown_percent => Register band 16#0F,
+                raw => Register
+            }};
+        Error ->
+            Error
+    end.
+
+configure_battery_thresholds(_Bus, Config) when is_map(Config), map_size(Config) =:= 0 ->
+    {error, empty_battery_threshold_configuration};
+configure_battery_thresholds(Bus, Config) when is_map(Config) ->
+    case unknown_keys(Config, [warning_percent, shutdown_percent]) of
+        [] ->
+            case
+                first_error([
+                    validate_range(Config, warning_percent, 5, 20, 1),
+                    validate_range(Config, shutdown_percent, 0, 15, 1)
+                ])
+            of
+                ok -> set_battery_thresholds(Bus, Config);
+                Error -> Error
+            end;
+        Unknown ->
+            {error, {unknown_battery_threshold_options, Unknown}}
+    end;
+configure_battery_thresholds(_Bus, Config) ->
+    {error, {invalid_battery_threshold_configuration, Config}}.
+
+set_battery_thresholds(Bus, Config) ->
+    case apowers_bus:read_register(Bus, ?LOW_BATTERY_THRESHOLDS) of
+        {ok, Old} ->
+            Warning = maps:get(warning_percent, Config, 5 + ((Old band 16#F0) bsr 4)),
+            Shutdown = maps:get(shutdown_percent, Config, Old band 16#0F),
+            case Warning > Shutdown of
+                true ->
+                    New = ((Warning - 5) bsl 4) bor Shutdown,
+                    apowers_bus:write_register(Bus, ?LOW_BATTERY_THRESHOLDS, New);
+                false ->
+                    {error, {invalid_battery_threshold_order, Warning, Shutdown}}
+            end;
+        Error ->
+            Error
+    end.
+
+battery_threshold_capabilities() ->
+    #{
+        warning_percent => #{ranges => [{5, 20, 1}]},
+        shutdown_percent => #{ranges => [{0, 15, 1}]},
+        constraint => warning_percent_greater_than_shutdown_percent
+    }.
 
 rails(Bus) ->
     case apowers_bus:read_registers(Bus, ?DCDC_ENABLE, 7) of

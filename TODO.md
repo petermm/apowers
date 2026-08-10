@@ -46,7 +46,7 @@ complete from an in-memory register test alone.
 - [x] Add BATFET state and power-off-on-battery policy control.
 - [x] Add watchdog enable, feed, timeout, and action configuration.
 - [x] Add reset, standby readback, wakeup, and sleep-disable operations.
-- [ ] Add low-battery warning and shutdown thresholds.
+- [x] Add low-battery warning and shutdown thresholds.
 - [ ] Add button-battery charger configuration.
 - [ ] Add charger thermal and VSYS-DPM configuration.
 - [ ] Add DCDC work modes, DVM ramp, discharge, and voltage-fault policy.

@@ -26,6 +26,7 @@
   enable/disable, and feed support.
 - Add AXP2101 reset, wake-up, sleep-disable, and explicit standby-state
   documentation.
+- Add AXP2101 low-battery warning and shutdown percentage thresholds.
 
 ## 0.1.0
 

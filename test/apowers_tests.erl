@@ -123,6 +123,7 @@ axp2101() ->
         16#16 => 1,
         16#18 => 16#02,
         16#19 => 16#06,
+        16#1A => 16#A1,
         16#22 => 16#04,
         16#24 => 16#04,
         16#26 => 0,
@@ -985,6 +986,58 @@ axp2101_power_state_actions_are_capability_gated_test() ->
                 ?assertEqual({error, {unsupported, wakeup}}, apowers:wakeup(Pmic)),
                 ?assertEqual(
                     {error, {unsupported, disable_sleep}}, apowers:disable_sleep(Pmic)
+                )
+            end)
+        end,
+        [{axp192, 16#34, axp192()}, {axp202, 16#35, axp202()}]
+    ).
+
+axp2101_battery_thresholds_test() ->
+    with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
+        ?assertEqual(
+            {ok, #{warning_percent => 15, shutdown_percent => 1, raw => 16#A1}},
+            apowers:battery_thresholds(Pmic)
+        ),
+        ?assertEqual(
+            ok,
+            apowers:configure_battery_thresholds(Pmic, #{warning_percent => 20})
+        ),
+        ?assertEqual(16#F1, apowers_test_transport:register(Table, 16#34, 16#1A)),
+        ?assertEqual(
+            ok,
+            apowers:configure_battery_thresholds(Pmic, #{shutdown_percent => 0})
+        ),
+        ?assertEqual(16#F0, apowers_test_transport:register(Table, 16#34, 16#1A)),
+
+        WritesBeforeInvalid = writes(apowers_test_transport:operations(Table)),
+        ?assertMatch(
+            {error, {invalid_value, warning_percent, 21, _}},
+            apowers:configure_battery_thresholds(Pmic, #{warning_percent => 21})
+        ),
+        ?assertMatch(
+            {error, {invalid_value, shutdown_percent, 16, _}},
+            apowers:configure_battery_thresholds(Pmic, #{shutdown_percent => 16})
+        ),
+        ?assertEqual(
+            {error, {invalid_battery_threshold_order, 5, 5}},
+            apowers:configure_battery_thresholds(Pmic, #{
+                warning_percent => 5, shutdown_percent => 5
+            })
+        ),
+        ?assertEqual(WritesBeforeInvalid, writes(apowers_test_transport:operations(Table)))
+    end).
+
+battery_thresholds_are_capability_gated_test() ->
+    lists:foreach(
+        fun({Model, Address, Registers}) ->
+            with_pmic(Address, Registers, Model, fun(Pmic, _Table) ->
+                ?assertEqual(
+                    {error, {unsupported, battery_thresholds}},
+                    apowers:battery_thresholds(Pmic)
+                ),
+                ?assertEqual(
+                    {error, {unsupported, battery_thresholds}},
+                    apowers:configure_battery_thresholds(Pmic, #{warning_percent => 10})
                 )
             end)
         end,

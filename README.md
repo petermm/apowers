@@ -147,6 +147,7 @@ end.
 | Backup charger | `backup_charger/1` | `configure_backup_charger/2` |
 | BATFET | `batfet/1` | `configure_batfet/2` |
 | Watchdog | `watchdog/1` | `configure_watchdog/2`, `feed_watchdog/1` |
+| Battery thresholds | `battery_thresholds/1` | `configure_battery_thresholds/2` |
 | GPIO | `gpio/2`, `gpio_adc/2` | `configure_gpio/3`, `set_gpio_output/3` |
 | PWM | `pwm/2` | `configure_pwm/3` |
 | Scratch buffer | `scratch_buffer/1`, `read_scratch_buffer/3` | `write_scratch_buffer/3` |
@@ -323,6 +324,22 @@ state, not a command. `reset/1` power-cycles the PMIC system and related
 registers, so a successful transport write may terminate the calling runtime
 before it receives a reply. Treat reset, sleep, wake-up, and shutdown as
 hardware-validated integration paths rather than ordinary configuration calls.
+
+AXP2101 low-battery policy uses fuel-gauge percentages. The warning threshold
+accepts 5-20%, and the shutdown threshold accepts 0-15%. Both fields share one
+register; changing either through `configure_battery_thresholds/2` preserves
+the other. APowers requires the warning threshold to remain above the shutdown
+threshold.
+
+```erlang
+ok = apowers:configure_battery_thresholds(Pmic, #{
+    warning_percent => 15,
+    shutdown_percent => 5
+}).
+```
+
+Choose enough margin between warning and shutdown for the application to save
+state and stop high-current work before power is removed.
 
 ## Charge counter
 

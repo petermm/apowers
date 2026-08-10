@@ -262,6 +262,35 @@ axp202_rails_and_interrupts_test() ->
         ?assertEqual({ok, [vbus_inserted, timer_timeout]}, apowers:interrupt_status(Pmic))
     end).
 
+axp202_ldo3_modes_test() ->
+    with_pmic(16#35, axp202(), axp202, fun(Pmic, Table) ->
+        {ok, #{rails := #{ldo3 := Ldo3Capabilities}}} = apowers:capabilities(Pmic),
+        ?assertEqual([ldo, passthrough], maps:get(modes, Ldo3Capabilities)),
+        ?assertEqual(
+            {error, {invalid_rail_mode, ldo3, boost, [ldo, passthrough]}},
+            apowers:configure_rails(Pmic, #{ldo3 => #{mode => boost}})
+        ),
+        ?assertEqual(
+            {error, {rail_voltage_not_supported_in_mode, ldo3, passthrough}},
+            apowers:configure_rails(Pmic, #{
+                ldo3 => #{mode => passthrough, voltage_mv => 3300}
+            })
+        ),
+        ?assertEqual(
+            ok,
+            apowers:configure_rails(Pmic, #{ldo3 => #{enabled => true, mode => passthrough}})
+        ),
+        ?assertEqual(16#E8, apowers_test_transport:register(Table, 16#35, 16#29)),
+        ?assertMatch(
+            {ok, #{enabled := true, mode := passthrough, source := vbus}}, apowers:rail(Pmic, ldo3)
+        ),
+        ?assertEqual(ok, apowers:configure_rails(Pmic, #{ldo3 => #{mode => ldo}})),
+        ?assertEqual(16#68, apowers_test_transport:register(Table, 16#35, 16#29)),
+        ?assertMatch(
+            {ok, #{enabled := true, mode := ldo, voltage_mv := 3300}}, apowers:rail(Pmic, ldo3)
+        )
+    end).
+
 axp2101_rails_test() ->
     with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
         {ok, #{rails := Capabilities}} = apowers:capabilities(Pmic),
@@ -337,6 +366,12 @@ axp2101_measurements_and_unsupported_counter_test() ->
 
 axp2101_adc_sleep_and_interrupt_test() ->
     with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
+        {ok, #{channels := SupportedChannels}} = apowers:capability(Pmic, adc),
+        ?assertNot(lists:member(general_adc, SupportedChannels)),
+        ?assertEqual(
+            {error, {unsupported_adc_channel, general_adc}},
+            apowers:configure_adc(Pmic, #{channels => [general_adc]})
+        ),
         ?assertEqual(ok, apowers:configure_adc(Pmic, #{channels => all})),
         {ok, #{channels := Channels}} = apowers:adc(Pmic),
         ?assert(lists:member(battery_voltage, Channels)),

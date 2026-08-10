@@ -205,6 +205,11 @@ apply_rail_actions(Bus, [{enabled, Rail, Enabled} | Rest]) ->
         ok -> apply_rail_actions(Bus, Rest);
         Error -> Error
     end;
+apply_rail_actions(Bus, [{mode, Rail, Mode} | Rest]) ->
+    case set_rail_mode(Bus, Rail, Mode) of
+        ok -> apply_rail_actions(Bus, Rest);
+        Error -> Error
+    end;
 apply_rail_actions(Bus, [{voltage_mv, Rail, Millivolts} | Rest]) ->
     case set_rail_voltage(Bus, Rail, Millivolts) of
         ok -> apply_rail_actions(Bus, Rest);
@@ -247,12 +252,22 @@ rail_enable_mask(ldo3) -> {ok, 16#40};
 rail_enable_mask(ldo4) -> {ok, 16#08};
 rail_enable_mask(_Rail) -> error.
 
+set_rail_mode(Bus, ldo3, ldo) ->
+    apowers_bus:update_register(Bus, ?LDO3_VOLTAGE, 16#80, 0);
+set_rail_mode(Bus, ldo3, passthrough) ->
+    apowers_bus:update_register(Bus, ?LDO3_VOLTAGE, 16#80, 16#80);
+set_rail_mode(_Bus, Rail, Mode) ->
+    {error, {unsupported, {rail_mode, Rail, Mode}}}.
+
 rail_capabilities() ->
     #{
         dcdc2 => rail([{700, 2275, 25}]),
         dcdc3 => rail([{700, 3500, 25}]),
         ldo2 => rail([{1800, 3300, 100}]),
-        ldo3 => (rail([{700, 3500, 25}]))#{modes => [ldo, passthrough]},
+        ldo3 => (rail([{700, 3500, 25}]))#{
+            modes => [ldo, passthrough],
+            voltage_modes => [ldo]
+        },
         ldo4 => #{configurable => true, voltage_mv => #{values => ldo4_values()}},
         ldoio => rail([{1800, 3300, 100}])
     }.

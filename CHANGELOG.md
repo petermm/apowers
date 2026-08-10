@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add explicit AXP202 LDO3 regulated and VBUS pass-through modes.
+- Stop advertising the undocumented AXP2101 general-purpose ADC path as a
+  supported channel.
+
 ## 0.1.0
 
 - Initial standalone library.

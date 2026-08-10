@@ -622,7 +622,7 @@ apply_adc(Bus, Config) ->
             Error
     end.
 
-adc_channels() -> [battery_voltage, ts, vbus, system_voltage, temperature, general_adc].
+adc_channels() -> [battery_voltage, ts, vbus, system_voltage, temperature].
 safe_adc_channels() -> [battery_voltage, vbus, system_voltage, temperature].
 adc_channel_bits(Channels) ->
     lists:foldl(fun(Channel, Bits) -> Bits bor adc_channel_mask(Channel) end, 0, Channels).
@@ -630,8 +630,7 @@ adc_channel_mask(battery_voltage) -> 16#01;
 adc_channel_mask(ts) -> 16#02;
 adc_channel_mask(vbus) -> 16#04;
 adc_channel_mask(system_voltage) -> 16#08;
-adc_channel_mask(temperature) -> 16#10;
-adc_channel_mask(general_adc) -> 16#20.
+adc_channel_mask(temperature) -> 16#10.
 enabled_adc_channels(Register) ->
     [Channel || Channel <- adc_channels(), bit(Register, adc_channel_mask(Channel))].
 

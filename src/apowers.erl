@@ -54,7 +54,9 @@
 -type measurement_channel() :: atom().
 -type interrupt_event() :: atom().
 -type coulomb_state() :: running | suspended | disabled | enabled_unknown.
--type rail_configuration() :: #{rail() => #{enabled => boolean(), voltage_mv => integer()}}.
+-type rail_configuration() :: #{
+    rail() => #{enabled => boolean(), voltage_mv => integer(), mode => atom()}
+}.
 -type options() ::
     #{
         i2c := term(),
@@ -122,9 +124,9 @@ rail(Device, Rail) -> call(Device, {rail, Rail}).
 
 %% @doc Validate and apply a multi-rail transaction.
 %%
-%% Rails requested off are disabled first, then voltages are programmed, then
-%% rails requested on are enabled.  Every value is validated before the first
-%% register write.
+%% Rails requested off are disabled first, then modes and voltages are
+%% programmed, then rails requested on are enabled.  Every value is validated
+%% before the first register write.
 -spec configure_rails(device(), rail_configuration()) -> ok | {error, term()}.
 configure_rails(Device, Config) -> call(Device, {configure_rails, Config}).
 

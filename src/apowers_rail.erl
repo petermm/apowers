@@ -10,12 +10,13 @@ plan(Config, RailCapabilities) when is_map(Config) ->
         ok ->
             Entries = maps:to_list(Config),
             Disables = [{enabled, Rail, false} || {Rail, #{enabled := false}} <- Entries],
+            Modes = [{mode, Rail, Mode} || {Rail, #{mode := Mode}} <- Entries],
             Voltages = [
                 {voltage_mv, Rail, Millivolts}
              || {Rail, #{voltage_mv := Millivolts}} <- Entries
             ],
             Enables = [{enabled, Rail, true} || {Rail, #{enabled := true}} <- Entries],
-            {ok, Disables ++ Voltages ++ Enables};
+            {ok, Disables ++ Modes ++ Voltages ++ Enables};
         Error ->
             Error
     end;
@@ -51,14 +52,26 @@ validate_rails([{Rail, Config} | Rest], Capabilities) ->
     end.
 
 validate_rail_config(Rail, Config, Capability) when is_map(Config) ->
-    Unknown = [Key || Key <- maps:keys(Config), not lists:member(Key, [enabled, voltage_mv])],
+    Allowed =
+        case maps:is_key(modes, Capability) of
+            true -> [enabled, voltage_mv, mode];
+            false -> [enabled, voltage_mv]
+        end,
+    Unknown = [Key || Key <- maps:keys(Config), not lists:member(Key, Allowed)],
     case Unknown of
         [_ | _] ->
             {error, {unknown_rail_options, Rail, Unknown}};
         [] ->
             first_error([
                 validate_enabled(Rail, maps:find(enabled, Config)),
-                validate_voltage(Rail, maps:find(voltage_mv, Config), Capability)
+                validate_mode(Rail, maps:find(mode, Config), Capability),
+                validate_voltage(Rail, maps:find(voltage_mv, Config), Capability),
+                validate_voltage_mode(
+                    Rail,
+                    maps:find(mode, Config),
+                    maps:find(voltage_mv, Config),
+                    Capability
+                )
             ])
     end;
 validate_rail_config(Rail, Config, _Capability) ->
@@ -67,6 +80,16 @@ validate_rail_config(Rail, Config, _Capability) ->
 validate_enabled(_Rail, error) -> ok;
 validate_enabled(_Rail, {ok, Enabled}) when is_boolean(Enabled) -> ok;
 validate_enabled(Rail, {ok, Enabled}) -> {error, {invalid_rail_enabled, Rail, Enabled}}.
+
+validate_mode(_Rail, error, _Capability) ->
+    ok;
+validate_mode(Rail, {ok, Mode}, #{modes := Modes}) ->
+    case lists:member(Mode, Modes) of
+        true -> ok;
+        false -> {error, {invalid_rail_mode, Rail, Mode, Modes}}
+    end;
+validate_mode(Rail, {ok, _Mode}, _Capability) ->
+    {error, {unsupported, {rail_mode, Rail}}}.
 
 validate_voltage(_Rail, error, _Capability) ->
     ok;
@@ -82,6 +105,18 @@ validate_voltage(Rail, {ok, Millivolts}, Capability) when is_integer(Millivolts)
     end;
 validate_voltage(Rail, {ok, Millivolts}, _Capability) ->
     {error, {invalid_rail_voltage_mv, Rail, Millivolts}}.
+
+validate_voltage_mode(_Rail, error, _Voltage, _Capability) ->
+    ok;
+validate_voltage_mode(_Rail, _Mode, error, _Capability) ->
+    ok;
+validate_voltage_mode(Rail, {ok, Mode}, {ok, _Millivolts}, #{voltage_modes := Modes}) ->
+    case lists:member(Mode, Modes) of
+        true -> ok;
+        false -> {error, {rail_voltage_not_supported_in_mode, Rail, Mode}}
+    end;
+validate_voltage_mode(_Rail, _Mode, _Voltage, _Capability) ->
+    ok.
 
 supported_voltage(Value, #{values := Values, ranges := Ranges}) ->
     lists:member(Value, Values) orelse supported_range(Value, Ranges);

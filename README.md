@@ -152,8 +152,17 @@ ok = apowers:configure_rails(Pmic, #{
 ```
 
 The whole rail map is validated before the first write. Requested disables are
-applied first, followed by voltages and then requested enables. Protected rails
-reject ordinary disable requests.
+applied first, followed by modes, voltages, and then requested enables.
+Protected rails reject ordinary disable requests.
+
+Rails that advertise `modes` accept a `mode` option. For example, AXP202 LDO3
+can explicitly select VBUS pass-through without inventing a voltage setting:
+
+```erlang
+ok = apowers:configure_rails(Pmic, #{
+    ldo3 => #{mode => passthrough, enabled => true}
+}).
+```
 
 Charger changes are validated and applied with charging temporarily disabled.
 The AXP192/AXP202 4.36 V target and AXP2101 4.35/4.40 V targets require

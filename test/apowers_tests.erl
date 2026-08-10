@@ -119,6 +119,7 @@ axp2101() ->
         16#03 => 16#4A,
         16#10 => 0,
         16#12 => 0,
+        16#14 => 16#60,
         16#15 => 6,
         16#16 => 1,
         16#18 => 16#02,
@@ -149,6 +150,7 @@ axp2101() ->
         16#62 => 4,
         16#63 => 16#11,
         16#64 => 2,
+        16#65 => 2,
         16#68 => 1,
         16#69 => 16#01,
         16#6A => 16#03,
@@ -1105,7 +1107,7 @@ axp2101_rails_test() ->
     end).
 
 axp2101_charger_and_vbus_test() ->
-    with_pmic(16#34, axp2101(), axp2101, fun(Pmic, _Table) ->
+    with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
         ?assertMatch(
             {error, {unsafe_charge_target_mv, 4350, _}},
             apowers:configure_charger(Pmic, #{target_mv => 4350})
@@ -1116,7 +1118,9 @@ axp2101_charger_and_vbus_test() ->
                 current_ma => 200,
                 target_mv => 4200,
                 precharge_current_ma => 75,
-                termination_current_ma => 50
+                termination_current_ma => 50,
+                thermal_regulation_celsius => 80,
+                vsys_dpm_mv => 4400
             })
         ),
         ?assertMatch(
@@ -1124,9 +1128,25 @@ axp2101_charger_and_vbus_test() ->
                 current_ma := 200,
                 target_mv := 4200,
                 precharge_current_ma := 75,
-                termination_current_ma := 50
+                termination_current_ma := 50,
+                thermal_regulation_celsius := 80,
+                vsys_dpm_mv := 4400
             }},
             apowers:charger(Pmic)
+        ),
+        ?assertEqual(16#01, apowers_test_transport:register(Table, 16#34, 16#65)),
+        ?assertEqual(16#30, apowers_test_transport:register(Table, 16#34, 16#14)),
+        WritesBeforeInvalidThermal = writes(apowers_test_transport:operations(Table)),
+        ?assertMatch(
+            {error, {invalid_value, thermal_regulation_celsius, 70, _}},
+            apowers:configure_charger(Pmic, #{thermal_regulation_celsius => 70})
+        ),
+        ?assertMatch(
+            {error, {invalid_value, vsys_dpm_mv, 4350, _}},
+            apowers:configure_charger(Pmic, #{vsys_dpm_mv => 4350})
+        ),
+        ?assertEqual(
+            WritesBeforeInvalidThermal, writes(apowers_test_transport:operations(Table))
         ),
         ?assertEqual(
             ok,

@@ -10,6 +10,7 @@
 -define(CHIP_ID_VALUE, 16#4A).
 -define(COMMON_CONFIG, 16#10).
 -define(BATFET_CONTROL, 16#12).
+-define(MINIMUM_SYSTEM_VOLTAGE, 16#14).
 -define(CHARGE_CONTROL, 16#18).
 -define(WATCHDOG_CONTROL, 16#19).
 -define(LOW_BATTERY_THRESHOLDS, 16#1A).
@@ -27,6 +28,7 @@
 -define(CHARGE_CURRENT, 16#62).
 -define(TERMINATION_CURRENT, 16#63).
 -define(CHARGE_TARGET, 16#64).
+-define(CHARGER_THERMAL_THRESHOLD, 16#65).
 -define(BATTERY_DETECTION, 16#68).
 -define(CHARGING_LED_CONTROL, 16#69).
 -define(BUTTON_BATTERY_VOLTAGE, 16#6A).
@@ -49,7 +51,9 @@ capabilities() ->
             target_mv => [4000, 4100, 4200, 4350, 4400],
             unsafe_target_mv => [4350, 4400],
             precharge_current_ma => #{ranges => [{0, 200, 25}]},
-            termination_current_ma => #{ranges => [{0, 200, 25}]}
+            termination_current_ma => #{ranges => [{0, 200, 25}]},
+            thermal_regulation_celsius => [60, 80, 100, 120],
+            vsys_dpm_mv => #{ranges => [{4100, 4800, 100}]}
         },
         vbus => #{
             current_limit_ma => [100, 500, 900, 1000, 1500, 2000],
@@ -705,7 +709,7 @@ decode_ldo(Register, Minimum, Step) -> Minimum + (Register band 16#1F) * Step.
 
 charger(Bus) ->
     case read_charger_registers(Bus) of
-        {ok, Control, Precharge, Current, Termination, Target} ->
+        {ok, Control, Precharge, Current, Termination, Target, Thermal, VsysDpm} ->
             {ok, #{
                 enabled => bit(Control, 16#02),
                 precharge_current_ma => (Precharge band 16#0F) * 25,
@@ -713,12 +717,16 @@ charger(Bus) ->
                 termination_enabled => bit(Termination, 16#10),
                 termination_current_ma => (Termination band 16#0F) * 25,
                 target_mv => decode_charge_target(Target band 16#07),
+                thermal_regulation_celsius => thermal_threshold(Thermal band 16#03),
+                vsys_dpm_mv => 4100 + ((VsysDpm band 16#70) bsr 4) * 100,
                 raw => #{
                     control => Control,
                     precharge => Precharge,
                     current => Current,
                     termination => Termination,
-                    target => Target
+                    target => Target,
+                    thermal => Thermal,
+                    vsys_dpm => VsysDpm
                 }
             }};
         Error ->
@@ -726,11 +734,17 @@ charger(Bus) ->
     end.
 
 read_charger_registers(Bus) ->
-    case apowers_bus:read_register(Bus, ?CHARGE_CONTROL) of
-        {ok, Control} ->
-            case apowers_bus:read_registers(Bus, ?PRECHARGE_CURRENT, 4) of
-                {ok, <<Precharge:8, Current:8, Termination:8, Target:8>>} ->
-                    {ok, Control, Precharge, Current, Termination, Target};
+    case apowers_bus:read_register(Bus, ?MINIMUM_SYSTEM_VOLTAGE) of
+        {ok, VsysDpm} ->
+            case apowers_bus:read_register(Bus, ?CHARGE_CONTROL) of
+                {ok, Control} ->
+                    case apowers_bus:read_registers(Bus, ?PRECHARGE_CURRENT, 5) of
+                        {ok, <<Precharge:8, Current:8, Termination:8, Target:8, Thermal:8>>} ->
+                            {ok, Control, Precharge, Current, Termination, Target, Thermal,
+                                VsysDpm};
+                        Error ->
+                            Error
+                    end;
                 Error ->
                     Error
             end;
@@ -746,7 +760,9 @@ configure_charger(Bus, Config) when is_map(Config) ->
         precharge_current_ma,
         termination_current_ma,
         termination_enabled,
-        allow_unsafe_high_voltage
+        allow_unsafe_high_voltage,
+        thermal_regulation_celsius,
+        vsys_dpm_mv
     ],
     case unknown_keys(Config, Allowed) of
         [] ->
@@ -768,6 +784,8 @@ validate_charger(Config) ->
         validate_member(Config, current_ma, charge_currents()),
         validate_range(Config, precharge_current_ma, 0, 200, 25),
         validate_range(Config, termination_current_ma, 0, 200, 25),
+        validate_member(Config, thermal_regulation_celsius, [60, 80, 100, 120]),
+        validate_range(Config, vsys_dpm_mv, 4100, 4800, 100),
         validate_charge_target(Config)
     ]).
 
@@ -793,7 +811,7 @@ apply_charger(_Bus, Config) when map_size(Config) =:= 0 ->
     ok;
 apply_charger(Bus, Config) ->
     case read_charger_registers(Bus) of
-        {ok, Control, Precharge, Current, Termination, Target} ->
+        {ok, Control, Precharge, Current, Termination, Target, Thermal, VsysDpm} ->
             WasEnabled = bit(Control, 16#02),
             FinalEnabled = maps:get(enabled, Config, WasEnabled),
             DisabledControl = Control band (bnot 16#02),
@@ -805,7 +823,10 @@ apply_charger(Bus, Config) ->
                     charge_current_register(Current, Config)},
                 {termination, ?TERMINATION_CURRENT, Termination,
                     termination_register(Termination, Config)},
-                {target_voltage, ?CHARGE_TARGET, Target, charge_target_register(Target, Config)}
+                {target_voltage, ?CHARGE_TARGET, Target, charge_target_register(Target, Config)},
+                {thermal_regulation, ?CHARGER_THERMAL_THRESHOLD, Thermal,
+                    thermal_threshold_register(Thermal, Config)},
+                {vsys_dpm, ?MINIMUM_SYSTEM_VOLTAGE, VsysDpm, vsys_dpm_register(VsysDpm, Config)}
             ]),
             Actions =
                 case SettingActions of
@@ -851,6 +872,23 @@ charge_target_register(Old, Config) ->
         error -> Old;
         {ok, Value} -> (Old band 16#F8) bor encode_charge_target(Value)
     end.
+
+thermal_threshold_register(Old, Config) ->
+    case maps:find(thermal_regulation_celsius, Config) of
+        error -> Old;
+        {ok, Value} -> (Old band 16#FC) bor ((Value - 60) div 20)
+    end.
+
+vsys_dpm_register(Old, Config) ->
+    case maps:find(vsys_dpm_mv, Config) of
+        error -> Old;
+        {ok, Value} -> (Old band 16#8F) bor (((Value - 4100) div 100) bsl 4)
+    end.
+
+thermal_threshold(0) -> 60;
+thermal_threshold(1) -> 80;
+thermal_threshold(2) -> 100;
+thermal_threshold(3) -> 120.
 
 changed_register_actions(_Bus, []) ->
     [];

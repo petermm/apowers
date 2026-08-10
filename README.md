@@ -208,6 +208,13 @@ active model's `power_key` capability. AXP192 and AXP202 additionally expose
 `long_press_power_off_enabled`; AXP2101 does not advertise or accept that
 option.
 
+AXP2101 charger configuration additionally exposes
+`thermal_regulation_celsius` (60, 80, 100, or 120 C) and `vsys_dpm_mv`
+(4.1-4.8 V in 100 mV steps). When the thermal threshold is reached, the PMIC
+reduces charging current. VSYS-DPM determines the linear charger's minimum
+system-voltage regulation target. Both values are advertised by the model's
+`charger` capability and are programmed with charging temporarily disabled.
+
 The charging LED uses the common modes `charger`, `off`, `blink_1hz`,
 `blink_4hz`, and `on`. In `charger` mode the PMIC controls the indicator from
 its charging state; the remaining modes are manual overrides.

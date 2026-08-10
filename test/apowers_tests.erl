@@ -118,6 +118,7 @@ axp2101() ->
         16#01 => 16#30,
         16#03 => 16#4A,
         16#10 => 0,
+        16#12 => 0,
         16#15 => 6,
         16#16 => 1,
         16#18 => 16#02,
@@ -836,6 +837,53 @@ gpio_is_capability_gated_test() ->
             end)
         end,
         [{axp202, 16#35, axp202()}, {axp2101, 16#34, axp2101()}]
+    ).
+
+axp2101_batfet_test() ->
+    with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
+        ?assertMatch(
+            {ok, #{batfet_connection := connected}}, apowers:status(Pmic)
+        ),
+        ?assertEqual(
+            {ok, #{
+                connection => connected,
+                power_off_on_battery_enabled => false,
+                raw => #{status => 16#28, control => 0}
+            }},
+            apowers:batfet(Pmic)
+        ),
+        ?assertEqual(
+            ok,
+            apowers:configure_batfet(Pmic, #{power_off_on_battery_enabled => true})
+        ),
+        ?assertEqual(16#08, apowers_test_transport:register(Table, 16#34, 16#12)),
+        ?assertMatch(
+            {ok, #{power_off_on_battery_enabled := true}}, apowers:batfet(Pmic)
+        ),
+
+        WritesBeforeInvalid = writes(apowers_test_transport:operations(Table)),
+        ?assertEqual(
+            {error, {invalid_batfet_power_off_on_battery_enabled, enabled}},
+            apowers:configure_batfet(Pmic, #{power_off_on_battery_enabled => enabled})
+        ),
+        ?assertEqual(WritesBeforeInvalid, writes(apowers_test_transport:operations(Table))),
+
+        ok = apowers_test_transport:put_register(Table, 16#34, 16#00, 16#38),
+        ?assertMatch({ok, #{connection := disconnected}}, apowers:batfet(Pmic))
+    end).
+
+batfet_is_capability_gated_test() ->
+    lists:foreach(
+        fun({Model, Address, Registers}) ->
+            with_pmic(Address, Registers, Model, fun(Pmic, _Table) ->
+                ?assertEqual({error, {unsupported, batfet}}, apowers:batfet(Pmic)),
+                ?assertEqual(
+                    {error, {unsupported, batfet}},
+                    apowers:configure_batfet(Pmic, #{power_off_on_battery_enabled => true})
+                )
+            end)
+        end,
+        [{axp192, 16#34, axp192()}, {axp202, 16#35, axp202()}]
     ).
 
 axp2101_rails_test() ->

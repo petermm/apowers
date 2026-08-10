@@ -20,6 +20,8 @@
   failure reporting.
 - Add capability-driven AXP192 GPIO input, open-drain output, ADC, and PWM
   controls with explicit shared-pin ownership and partial-failure reporting.
+- Add AXP2101 BATFET connection-state readback and its power-off-on-battery
+  policy control, correcting the previous inverted status interpretation.
 
 ## 0.1.0
 

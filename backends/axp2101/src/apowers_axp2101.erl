@@ -9,6 +9,7 @@
 -define(CHIP_ID_REGISTER, 16#03).
 -define(CHIP_ID_VALUE, 16#4A).
 -define(COMMON_CONFIG, 16#10).
+-define(BATFET_CONTROL, 16#12).
 -define(CHARGE_CONTROL, 16#18).
 -define(INPUT_VOLTAGE_LIMIT, 16#15).
 -define(INPUT_CURRENT_LIMIT, 16#16).
@@ -53,6 +54,7 @@ capabilities() ->
         },
         power_key => power_key_capabilities(),
         charging_led => #{modes => charging_led_modes()},
+        batfet => #{power_off_on_battery_enabled => true},
         adc => #{channels => adc_channels()},
         measurements => [battery_voltage, battery_percent, vbus, system_voltage, temperature, ts],
         interrupts => interrupt_events(),
@@ -60,6 +62,7 @@ capabilities() ->
             adc,
             battery_detection,
             battery_percent,
+            batfet,
             charger,
             charging_led,
             interrupts,
@@ -130,6 +133,10 @@ handle_request(charging_led, Bus, State) ->
     result(charging_led(Bus), State);
 handle_request({configure_charging_led, Config}, Bus, State) ->
     result(configure_charging_led(Bus, Config), State);
+handle_request(batfet, Bus, State) ->
+    result(batfet(Bus), State);
+handle_request({configure_batfet, Config}, Bus, State) ->
+    result(configure_batfet(Bus, Config), State);
 handle_request(timer, _Bus, State) ->
     {{error, {unsupported, timer}}, State};
 handle_request({configure_timer, _Config}, _Bus, State) ->
@@ -182,7 +189,7 @@ status(Bus) ->
                         false -> none
                     end,
                 charger => charger_status(Status2 band 16#07, BatteryPresent),
-                batfet_enabled => bit(Status1, 16#10),
+                batfet_connection => batfet_connection(Status1),
                 battery_active_mode => bit(Status1, 16#04),
                 thermal_regulation => bit(Status1, 16#02),
                 input_current_limited => bit(Status1, 16#01),
@@ -211,6 +218,55 @@ presence(true, false) -> present;
 presence(true, true) -> good.
 boolean_presence(true) -> present;
 boolean_presence(false) -> absent.
+
+batfet_connection(Status) ->
+    case bit(Status, 16#10) of
+        false -> connected;
+        true -> disconnected
+    end.
+
+batfet(Bus) ->
+    case apowers_bus:read_register(Bus, 16#00) of
+        {ok, Status} ->
+            case apowers_bus:read_register(Bus, ?BATFET_CONTROL) of
+                {ok, Control} ->
+                    {ok, #{
+                        connection => batfet_connection(Status),
+                        power_off_on_battery_enabled => bit(Control, 16#08),
+                        raw => #{status => Status, control => Control}
+                    }};
+                Error ->
+                    Error
+            end;
+        Error ->
+            Error
+    end.
+
+configure_batfet(Bus, Config) when is_map(Config) ->
+    case unknown_keys(Config, [power_off_on_battery_enabled]) of
+        [] ->
+            case maps:find(power_off_on_battery_enabled, Config) of
+                {ok, Enabled} when is_boolean(Enabled) ->
+                    Bits =
+                        case Enabled of
+                            true -> 16#08;
+                            false -> 0
+                        end,
+                    apowers_bus:update_register(
+                        Bus, ?BATFET_CONTROL, 16#08, Bits
+                    );
+                {ok, Enabled} ->
+                    {error, {
+                        invalid_batfet_power_off_on_battery_enabled, Enabled
+                    }};
+                error ->
+                    {error, {missing_batfet_option, power_off_on_battery_enabled}}
+            end;
+        Unknown ->
+            {error, {unknown_batfet_options, Unknown}}
+    end;
+configure_batfet(_Bus, Config) ->
+    {error, {invalid_batfet_configuration, Config}}.
 
 rails(Bus) ->
     case apowers_bus:read_registers(Bus, ?DCDC_ENABLE, 7) of

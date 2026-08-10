@@ -145,6 +145,7 @@ end.
 | Charging LED | `charging_led/1` | `configure_charging_led/2` |
 | Timer | `timer/1` | `configure_timer/2`, `clear_timer_flag/1` |
 | Backup charger | `backup_charger/1` | `configure_backup_charger/2` |
+| BATFET | `batfet/1` | `configure_batfet/2` |
 | GPIO | `gpio/2`, `gpio_adc/2` | `configure_gpio/3`, `set_gpio_output/3` |
 | PWM | `pwm/2` | `configure_pwm/3` |
 | Scratch buffer | `scratch_buffer/1`, `read_scratch_buffer/3` | `write_scratch_buffer/3` |
@@ -273,6 +274,24 @@ GPIO3 or GPIO4 displaces external-charge control, and GPIO5 displaces `N_RSTO`.
 The capability map exposes those relationships under `shared_with`. PWM on
 GPIO1 or GPIO2 drives its high level from VINT; follow the board and PMIC
 electrical limits, including the datasheet restriction on low-value pull-downs.
+
+## AXP2101 BATFET
+
+`batfet/1` reports the live BAT-to-VSYS connection as `connected` or
+`disconnected`. That state is controlled autonomously by the PMIC. The writable
+AXP2101 option has narrower semantics: it selects whether BATFET remains enabled
+after power-off when battery is the only supply.
+
+```erlang
+{ok, #{connection := Connection}} = apowers:batfet(Pmic),
+ok = apowers:configure_batfet(Pmic, #{
+    power_off_on_battery_enabled => true
+}).
+```
+
+Changing this option can alter whether a battery-powered board truly isolates
+its system rail after shutdown. Validate the intended behavior on the target
+hardware before relying on it for shipping or low-power operation.
 
 ## Charge counter
 

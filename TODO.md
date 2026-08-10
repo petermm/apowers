@@ -43,7 +43,7 @@ complete from an in-memory register test alone.
 
 ## P1 - AXP2101 controls
 
-- [ ] Add BATFET state and control.
+- [x] Add BATFET state and power-off-on-battery policy control.
 - [ ] Add watchdog enable, feed, timeout, and action configuration.
 - [ ] Add reset, standby, wakeup, and sleep-disable operations.
 - [ ] Add low-battery warning and shutdown thresholds.

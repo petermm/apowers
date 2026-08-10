@@ -42,6 +42,8 @@
     clear_timer_flag/1,
     backup_charger/1,
     configure_backup_charger/2,
+    batfet/1,
+    configure_batfet/2,
     gpio/2,
     configure_gpio/3,
     set_gpio_output/3,
@@ -215,6 +217,12 @@ backup_charger(Device) -> call(Device, backup_charger).
 -spec configure_backup_charger(device(), map()) -> ok | {error, term()}.
 configure_backup_charger(Device, Config) -> call(Device, {configure_backup_charger, Config}).
 
+-spec batfet(device()) -> {ok, map()} | {error, term()}.
+batfet(Device) -> call(Device, batfet).
+
+-spec configure_batfet(device(), map()) -> ok | {error, term()}.
+configure_batfet(Device, Config) -> call(Device, {configure_batfet, Config}).
+
 -spec gpio(device(), gpio_pin()) -> {ok, map()} | {error, term()}.
 gpio(Device, Pin) -> call(Device, {gpio, Pin}).
 
@@ -346,6 +354,10 @@ handle_call({measurement, Channel} = Request, _From, State) ->
         true -> dispatch(Request, State);
         false -> reply({error, {unsupported_measurement, Channel}}, State)
     end;
+handle_call(batfet = Request, _From, State) ->
+    dispatch_if_capable(batfet, Request, State);
+handle_call({configure_batfet, _Config} = Request, _From, State) ->
+    dispatch_if_capable(batfet, Request, State);
 handle_call({gpio, _Pin} = Request, _From, State) ->
     dispatch_if_capable(gpio, Request, State);
 handle_call({configure_gpio, _Pin, _Config} = Request, _From, State) ->

@@ -4,9 +4,19 @@ This AtomVM/Elixir example powers an AXP192-based LilyGO/TTGO T-Beam through
 APowers, joins Wi-Fi, and serves a live dashboard on port 8080.
 
 The dashboard reports battery, input-power, rail, temperature, ADC, charger,
-and charge-counter telemetry. It also provides controls for charging current,
-hardware charge voltage, a software “charge until” cutoff, charger state, VBUS
-input current, and the charge counter.
+charge-counter, interrupt, GPIO, PWM, timer, and policy telemetry. Its detected
+feature list is generated from `apowers:capabilities/1`, so the UI also shows
+which parts of the unified API the active AXP192 backend implements.
+
+The main controls cover charging current and voltage, a software “charge
+until” cutoff, charger state, VBUS input current, and the charge counter. The
+AXP192 feature lab demonstrates the rest of the device API:
+
+- power-key timing, long-press behavior, charging-LED modes, and power policy;
+- DCDC work modes and voltage ramp, ADC rate, the PMIC timer, and interrupts;
+- rechargeable backup-cell settings, GPIO1/GPIO2 input, open-drain and ADC
+  modes, PWM output, and the six-byte scratch buffer; and
+- confirmed sleep and shutdown commands.
 
 ## Safety
 
@@ -14,6 +24,19 @@ The example starts with charging disabled, a 100 mA charge-current setting, and
 a 4.10 V hardware target. Confirm the connected cell supports every voltage
 and current selected in the dashboard. The 4.36 V control is only for a
 high-voltage cell explicitly rated for it.
+
+Advanced power-policy and backup-cell changes require an extra browser
+confirmation. Never enable the backup charger for a primary coin cell. The
+GPIO lab only writes GPIO1 and GPIO2: the remaining pins are shown read-only
+because they share LDOIO, external-charge control, or reset functions. The
+T-Beam profile's protected-rail policy remains enforced by APowers.
+
+The embedded HTTP server has no authentication or TLS. Run this example only
+on a trusted network, and do not expose port 8080 to the internet; every client
+that can reach the control endpoints can change PMIC settings.
+
+Changing the ADC sample rate intentionally clears the charge counter, because
+the AXP192 counter conversion depends on the configured sample rate.
 
 The “charge until” feature is a five-second software control loop, not a
 hardware safety cutoff. Its hardware charger ceiling remains 4.10 V.
@@ -55,7 +78,9 @@ After the board obtains an address, it logs both URLs:
 - `http://DEVICE_IP:8080/api/axp192`
 
 The HTML loads HTMX 2.0.10 from jsDelivr, so the browser displaying the
-dashboard needs internet access.
+dashboard needs internet access. The advanced controls use the same HTTP
+server and return a complete, newly-read telemetry snapshot after each
+successful change.
 
 ## Programmatic startup
 

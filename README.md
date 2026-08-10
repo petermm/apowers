@@ -26,6 +26,8 @@ The prioritized implementation and validation work is tracked in
 The complete AtomVM T-Beam telemetry and control UI lives in
 [`dashboard_example`](dashboard_example). It includes an Elixir entrypoint,
 Wi-Fi setup, JSON API, and an HTMX dashboard served directly from the board.
+Its capability-driven feature lab exercises the AXP192 policies, timer,
+interrupts, backup charger, converter modes, GPIO/PWM, and scratch storage.
 
 ## Supported devices
 

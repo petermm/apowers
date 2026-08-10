@@ -32,8 +32,9 @@
 - Add AXP2101 DCDC work modes, DVM ramp enable and step selection, global output
   discharge, and over/under-voltage shutdown policy.
 - Add an AtomVM/Elixir AXP192 T-Beam dashboard example with Wi-Fi, JSON
-  telemetry, charger controls, charge-until automation, and charge-counter
-  controls.
+  telemetry, charger automation, and a capability-driven feature lab covering
+  power policy, converters, ADC, interrupts, GPIO/PWM, timer, backup charger,
+  scratch storage, and guarded power actions.
 
 ## 0.1.0
 

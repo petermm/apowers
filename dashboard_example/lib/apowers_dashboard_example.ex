@@ -25,7 +25,17 @@ defmodule APowersDashboardExample do
   @i2c_options [sda: 21, scl: 22, clock_speed_hz: 100_000]
   @wifi_config Application.compile_env(:apowers_dashboard_example, :wifi, [])
   @http_port 8080
-  @snapshot_timeout_ms 2_000
+  @snapshot_timeout_ms 5_000
+  @dashboard_interrupts [
+    :battery_inserted,
+    :battery_removed,
+    :charging_started,
+    :charging_finished,
+    :power_key_short,
+    :power_key_long,
+    :low_battery_warning,
+    :timer_timeout
+  ]
 
   @doc """
   Power the T-Beam, connect to Wi-Fi, and serve AXP192 telemetry.
@@ -337,6 +347,28 @@ defmodule APowersDashboardExample do
     end
   end
 
+  def handle_api_request(
+        :post,
+        [<<"axp192">>, <<"features">> | control_path],
+        _http_request,
+        telemetry_pid
+      )
+      when is_pid(telemetry_pid) do
+    case parse_feature_control(control_path) do
+      {:ok, control} ->
+        :io.format(~c"[AXP192] POST feature control=~p~n", [control])
+
+        case apply_feature_control_request(telemetry_pid, control) do
+          {:ok, latest_snapshot} -> {:ok, json_snapshot(latest_snapshot)}
+          {:error, :timeout} -> {:error, :internal_server_error}
+          {:error, _reason} -> {:error, :internal_server_error}
+        end
+
+      error ->
+        error
+    end
+  end
+
   def handle_api_request(method, path, _http_request, _telemetry_pid) do
     :io.format(~c"[AXP192] unsupported HTTP request method=~p path=~p~n", [method, path])
     {:error, :not_found}
@@ -365,6 +397,7 @@ defmodule APowersDashboardExample do
       timestamp_seconds: :erlang.system_time(:second),
       power_status: dashboard_power_status(status),
       output_status: dashboard_output_status(outputs),
+      rails: outputs,
       battery_voltage_mv: result_path(measurements, [:battery, :voltage_mv]),
       battery_voltage_raw: result_path(measurements, [:battery, :voltage_raw]),
       battery_voltage_high_raw: result_path(measurements, [:battery, :voltage_high_raw]),
@@ -387,15 +420,59 @@ defmodule APowersDashboardExample do
       system_voltage_mv: result_path(measurements, [:system, :voltage_mv]),
       temperature_c:
         divide_result(result_path(measurements, [:temperature, :millicelsius]), 1_000),
+      ts_microvolts: result_path(measurements, [:ts, :microvolts]),
       coulomb_mah: divide_result(result_path(coulomb, [:net_microamp_hours]), 1_000),
       coulomb_counter_state: result_path(coulomb, [:state]),
       charge_coulomb_raw: result_path(coulomb, [:charge_raw]),
       discharge_coulomb_raw: result_path(coulomb, [:discharge_raw]),
       adc_sample_rate_hz: result_path(adc, [:sample_rate_hz]),
       custom_charge_target_mv: Map.get(custom_charge, :target_mv),
-      custom_charge_state: Map.get(custom_charge, :state)
+      custom_charge_state: Map.get(custom_charge, :state),
+      capabilities: :apowers.capabilities(pmic),
+      protected_rails: :apowers.protected_rails(pmic),
+      power_config: :apowers.power_config(pmic),
+      power_key_policy: :apowers.power_key_policy(pmic),
+      charging_led: :apowers.charging_led(pmic),
+      timer: :apowers.timer(pmic),
+      backup_charger: :apowers.backup_charger(pmic),
+      interrupt_mask: :apowers.interrupt_mask(pmic),
+      interrupt_status: :apowers.interrupt_status(pmic),
+      scratch_buffer_hex: map_result(:apowers.scratch_buffer(pmic), &hex_binary/1),
+      gpio_status: gpio_snapshot(pmic),
+      pwm_status: pwm_snapshot(pmic)
     }
   end
+
+  defp gpio_snapshot(pmic) do
+    %{
+      gpio0: gpio_pin_snapshot(pmic, :gpio0),
+      gpio1: gpio_pin_snapshot(pmic, :gpio1),
+      gpio2: gpio_pin_snapshot(pmic, :gpio2),
+      gpio3: gpio_pin_snapshot(pmic, :gpio3),
+      gpio4: gpio_pin_snapshot(pmic, :gpio4),
+      gpio5: gpio_pin_snapshot(pmic, :gpio5)
+    }
+  end
+
+  defp gpio_pin_snapshot(pmic, pin) do
+    case :apowers.gpio(pmic, pin) do
+      {:ok, %{mode: :adc} = gpio} ->
+        case :apowers.gpio_adc(pmic, pin) do
+          {:ok, adc} -> {:ok, Map.put(gpio, :adc, adc)}
+          _error -> {:ok, gpio}
+        end
+
+      result ->
+        result
+    end
+  end
+
+  defp pwm_snapshot(pmic) do
+    %{gpio1: :apowers.pwm(pmic, :gpio1), gpio2: :apowers.pwm(pmic, :gpio2)}
+  end
+
+  defp map_result({:ok, value}, transform), do: {:ok, transform.(value)}
+  defp map_result(error, _transform), do: error
 
   defp dashboard_power_status({:ok, status}) do
     vbus = Map.get(status, :vbus)
@@ -424,6 +501,7 @@ defmodule APowersDashboardExample do
        dcdc3: Map.get(Map.get(outputs, :dcdc3), :enabled),
        ldo2: Map.get(Map.get(outputs, :ldo2), :enabled),
        ldo3: Map.get(Map.get(outputs, :ldo3), :enabled),
+       ldoio: Map.get(Map.get(outputs, :ldoio), :enabled),
        exten: Map.get(Map.get(outputs, :exten), :enabled)
      }}
   end
@@ -676,6 +754,24 @@ defmodule APowersDashboardExample do
             send(from, {:axp192_coulomb_reset, reference, error})
             loop(pmic, interval_ms, latest_snapshot, next_sample_at, custom_charge)
         end
+
+      {:apply_axp192_feature, from, reference, control}
+      when is_pid(from) and is_reference(reference) ->
+        case apply_feature_control(pmic, control) do
+          :ok when control == :sleep or control == :shutdown ->
+            final_snapshot = Map.put(latest_snapshot, :power_action, control)
+            send(from, {:axp192_feature, reference, {:ok, final_snapshot}})
+            loop(pmic, interval_ms, final_snapshot, next_sample_at, custom_charge)
+
+          :ok ->
+            new_snapshot = snapshot(pmic, custom_charge)
+            send(from, {:axp192_feature, reference, {:ok, new_snapshot}})
+            loop(pmic, interval_ms, new_snapshot, next_sample_at, custom_charge)
+
+          error ->
+            send(from, {:axp192_feature, reference, error})
+            loop(pmic, interval_ms, latest_snapshot, next_sample_at, custom_charge)
+        end
     after
       timeout ->
         new_custom_charge = enforce_charge_until(pmic, custom_charge)
@@ -684,6 +780,107 @@ defmodule APowersDashboardExample do
         new_sample_at = :erlang.monotonic_time(:millisecond) + interval_ms
         loop(pmic, interval_ms, new_snapshot, new_sample_at, new_custom_charge)
     end
+  end
+
+  defp apply_feature_control(pmic, {:charging_led, mode}) do
+    :apowers.configure_charging_led(pmic, %{mode: mode})
+  end
+
+  defp apply_feature_control(pmic, {:timer, timeout_minutes}) do
+    :apowers.configure_timer(pmic, %{timeout_minutes: timeout_minutes})
+  end
+
+  defp apply_feature_control(pmic, :clear_timer) do
+    :apowers.clear_timer_flag(pmic)
+  end
+
+  defp apply_feature_control(
+         pmic,
+         {:power_key, power_on_ms, power_off_ms, irq_ms, long_press_power_off_enabled}
+       ) do
+    :apowers.configure_power_key(pmic, %{
+      power_on_press_ms: power_on_ms,
+      power_off_press_ms: power_off_ms,
+      long_press_irq_ms: irq_ms,
+      long_press_power_off_enabled: long_press_power_off_enabled
+    })
+  end
+
+  defp apply_feature_control(
+         pmic,
+         {:power_policy, power_down_mv, battery_detection_enabled,
+          over_temperature_shutdown_enabled}
+       ) do
+    :apowers.configure_power(pmic, %{
+      power_down_voltage_mv: power_down_mv,
+      battery_detection_enabled: battery_detection_enabled,
+      over_temperature_shutdown_enabled: over_temperature_shutdown_enabled
+    })
+  end
+
+  defp apply_feature_control(
+         pmic,
+         {:converter, dcdc1_mode, dcdc2_mode, dcdc3_mode, ramp_enabled, ramp_rate}
+       ) do
+    :apowers.configure_rails(pmic, %{
+      dcdc1: %{work_mode: dcdc1_mode},
+      dcdc2: %{
+        work_mode: dcdc2_mode,
+        voltage_ramp: %{
+          enabled: ramp_enabled,
+          microvolts_per_microsecond: ramp_rate
+        }
+      },
+      dcdc3: %{work_mode: dcdc3_mode}
+    })
+  end
+
+  defp apply_feature_control(pmic, {:adc_rate, sample_rate_hz}) do
+    :apowers.configure_adc(pmic, %{sample_rate_hz: sample_rate_hz, reset_coulomb: true})
+  end
+
+  defp apply_feature_control(pmic, {:backup_charger, enabled, target_mv, current_ua}) do
+    :apowers.configure_backup_charger(pmic, %{
+      enabled: enabled,
+      target_mv: target_mv,
+      current_ua: current_ua
+    })
+  end
+
+  defp apply_feature_control(pmic, :monitor_interrupts) do
+    :apowers.enable_interrupts(pmic, @dashboard_interrupts)
+  end
+
+  defp apply_feature_control(pmic, :disable_interrupts) do
+    :apowers.disable_interrupts(pmic, :all)
+  end
+
+  defp apply_feature_control(pmic, :clear_interrupts) do
+    :apowers.clear_interrupts(pmic)
+  end
+
+  defp apply_feature_control(pmic, {:scratch_buffer, data}) do
+    :apowers.write_scratch_buffer(pmic, 0, data)
+  end
+
+  defp apply_feature_control(pmic, {:gpio, pin, config}) do
+    :apowers.configure_gpio(pmic, pin, config)
+  end
+
+  defp apply_feature_control(pmic, {:pwm, pin, divider, period, active}) do
+    :apowers.configure_pwm(pmic, pin, %{
+      clock_divider: divider,
+      period_ticks: period,
+      active_ticks: active
+    })
+  end
+
+  defp apply_feature_control(pmic, :sleep) do
+    :apowers.sleep(pmic)
+  end
+
+  defp apply_feature_control(pmic, :shutdown) do
+    :apowers.shutdown(pmic)
   end
 
   defp sample_timeout(next_sample_at) do
@@ -855,6 +1052,241 @@ defmodule APowersDashboardExample do
     end
   end
 
+  defp apply_feature_control_request(telemetry_pid, control) do
+    reference = make_ref()
+    send(telemetry_pid, {:apply_axp192_feature, self(), reference, control})
+
+    receive do
+      {:axp192_feature, ^reference, result} -> result
+    after
+      @snapshot_timeout_ms -> {:error, :timeout}
+    end
+  end
+
+  defp parse_feature_control([<<"charging-led">>, mode]) do
+    case parse_charging_led_mode(mode) do
+      {:ok, value} -> {:ok, {:charging_led, value}}
+      error -> error
+    end
+  end
+
+  defp parse_feature_control([<<"timer">>, <<"clear">>]), do: {:ok, :clear_timer}
+
+  defp parse_feature_control([<<"timer">>, timeout]) do
+    case parse_timer_timeout(timeout) do
+      {:ok, value} -> {:ok, {:timer, value}}
+      error -> error
+    end
+  end
+
+  defp parse_feature_control([
+         <<"power-key">>,
+         power_on,
+         power_off,
+         irq,
+         long_press_power_off
+       ]) do
+    with {:ok, power_on_ms} <- parse_integer_member(power_on, [128, 512, 1000, 2000]),
+         {:ok, power_off_ms} <- parse_integer_member(power_off, [4000, 6000, 8000, 10000]),
+         {:ok, irq_ms} <- parse_integer_member(irq, [1000, 1500, 2000, 2500]),
+         {:ok, long_press_enabled} <- parse_boolean(long_press_power_off) do
+      {:ok, {:power_key, power_on_ms, power_off_ms, irq_ms, long_press_enabled}}
+    end
+  end
+
+  defp parse_feature_control([
+         <<"power-policy">>,
+         power_down,
+         battery_detection,
+         over_temperature_shutdown
+       ]) do
+    with {:ok, power_down_mv} <- parse_integer_range(power_down, 2600, 3300, 100),
+         {:ok, battery_detection_enabled} <- parse_boolean(battery_detection),
+         {:ok, over_temperature_shutdown_enabled} <-
+           parse_boolean(over_temperature_shutdown) do
+      {:ok,
+       {:power_policy, power_down_mv, battery_detection_enabled,
+        over_temperature_shutdown_enabled}}
+    end
+  end
+
+  defp parse_feature_control([
+         <<"converter">>,
+         dcdc1,
+         dcdc2,
+         dcdc3,
+         ramp_enabled,
+         ramp_rate
+       ]) do
+    with {:ok, dcdc1_mode} <- parse_work_mode(dcdc1),
+         {:ok, dcdc2_mode} <- parse_work_mode(dcdc2),
+         {:ok, dcdc3_mode} <- parse_work_mode(dcdc3),
+         {:ok, enabled} <- parse_boolean(ramp_enabled),
+         {:ok, rate} <- parse_integer_member(ramp_rate, [800, 1600]) do
+      {:ok, {:converter, dcdc1_mode, dcdc2_mode, dcdc3_mode, enabled, rate}}
+    end
+  end
+
+  defp parse_feature_control([<<"adc-rate">>, rate]) do
+    case parse_integer_member(rate, [25, 50, 100, 200]) do
+      {:ok, value} -> {:ok, {:adc_rate, value}}
+      error -> error
+    end
+  end
+
+  defp parse_feature_control([<<"backup-charger">>, enabled, target, current]) do
+    with {:ok, enabled_value} <- parse_boolean(enabled),
+         {:ok, target_mv} <- parse_integer_member(target, [2500, 3000, 3100, 3600]),
+         {:ok, current_ua} <- parse_integer_member(current, [50, 100, 200, 400]) do
+      {:ok, {:backup_charger, enabled_value, target_mv, current_ua}}
+    end
+  end
+
+  defp parse_feature_control([<<"interrupts">>, <<"monitor">>]),
+    do: {:ok, :monitor_interrupts}
+
+  defp parse_feature_control([<<"interrupts">>, <<"disable">>]),
+    do: {:ok, :disable_interrupts}
+
+  defp parse_feature_control([<<"interrupts">>, <<"clear">>]),
+    do: {:ok, :clear_interrupts}
+
+  defp parse_feature_control([<<"scratch">>, hex]) do
+    case parse_hex_binary(hex) do
+      {:ok, data} -> {:ok, {:scratch_buffer, data}}
+      error -> error
+    end
+  end
+
+  defp parse_feature_control([<<"gpio">>, pin, <<"input">>, pull]) do
+    with {:ok, pin_value} <- parse_safe_gpio_pin(pin),
+         {:ok, pull_value} <- parse_gpio_pull(pull) do
+      {:ok, {:gpio, pin_value, %{mode: :input, pull: pull_value}}}
+    end
+  end
+
+  defp parse_feature_control([<<"gpio">>, pin, <<"open-drain">>, output]) do
+    with {:ok, pin_value} <- parse_safe_gpio_pin(pin),
+         {:ok, output_value} <- parse_gpio_output(output) do
+      {:ok, {:gpio, pin_value, %{mode: :open_drain, output: output_value}}}
+    end
+  end
+
+  defp parse_feature_control([<<"gpio">>, pin, <<"adc">>, range]) do
+    with {:ok, pin_value} <- parse_safe_gpio_pin(pin),
+         {:ok, input_range} <- parse_gpio_adc_range(range) do
+      {:ok, {:gpio, pin_value, %{mode: :adc, input_range_microvolts: input_range}}}
+    end
+  end
+
+  defp parse_feature_control([<<"pwm">>, pin, divider, period, active]) do
+    with {:ok, pin_value} <- parse_safe_gpio_pin(pin),
+         {:ok, divider_value} <- parse_integer_range(divider, 1, 256, 1),
+         {:ok, period_value} <- parse_integer_range(period, 1, 255, 1),
+         {:ok, active_value} <- parse_integer_range(active, 0, period_value, 1) do
+      {:ok, {:pwm, pin_value, divider_value, period_value, active_value}}
+    end
+  end
+
+  defp parse_feature_control([<<"power-action">>, <<"sleep">>]), do: {:ok, :sleep}
+  defp parse_feature_control([<<"power-action">>, <<"shutdown">>]), do: {:ok, :shutdown}
+  defp parse_feature_control(_control_path), do: {:error, :bad_request}
+
+  defp parse_charging_led_mode(<<"charger">>), do: {:ok, :charger}
+  defp parse_charging_led_mode(<<"off">>), do: {:ok, :off}
+  defp parse_charging_led_mode(<<"blink_1hz">>), do: {:ok, :blink_1hz}
+  defp parse_charging_led_mode(<<"blink_4hz">>), do: {:ok, :blink_4hz}
+  defp parse_charging_led_mode(<<"on">>), do: {:ok, :on}
+  defp parse_charging_led_mode(_mode), do: {:error, :bad_request}
+
+  defp parse_timer_timeout(<<"disabled">>), do: {:ok, :disabled}
+  defp parse_timer_timeout(timeout), do: parse_integer_range(timeout, 1, 127, 1)
+
+  defp parse_work_mode(<<"automatic">>), do: {:ok, :automatic}
+  defp parse_work_mode(<<"pwm">>), do: {:ok, :pwm}
+  defp parse_work_mode(_mode), do: {:error, :bad_request}
+
+  defp parse_boolean(<<"true">>), do: {:ok, true}
+  defp parse_boolean(<<"false">>), do: {:ok, false}
+  defp parse_boolean(_value), do: {:error, :bad_request}
+
+  defp parse_safe_gpio_pin(<<"gpio1">>), do: {:ok, :gpio1}
+  defp parse_safe_gpio_pin(<<"gpio2">>), do: {:ok, :gpio2}
+  defp parse_safe_gpio_pin(_pin), do: {:error, :bad_request}
+
+  defp parse_gpio_pull(<<"none">>), do: {:ok, :none}
+  defp parse_gpio_pull(<<"down">>), do: {:ok, :down}
+  defp parse_gpio_pull(_pull), do: {:error, :bad_request}
+
+  defp parse_gpio_output(<<"low">>), do: {:ok, :low}
+  defp parse_gpio_output(<<"high_impedance">>), do: {:ok, :high_impedance}
+  defp parse_gpio_output(_output), do: {:error, :bad_request}
+
+  defp parse_gpio_adc_range(<<"low">>), do: {:ok, {0, 2_047_500}}
+  defp parse_gpio_adc_range(<<"high">>), do: {:ok, {700_000, 2_747_500}}
+  defp parse_gpio_adc_range(_range), do: {:error, :bad_request}
+
+  defp parse_integer_member(binary, allowed) do
+    case parse_integer(binary) do
+      {:ok, value} ->
+        if :lists.member(value, allowed), do: {:ok, value}, else: {:error, :bad_request}
+
+      error ->
+        error
+    end
+  end
+
+  defp parse_integer_range(binary, minimum, maximum, step) do
+    case parse_integer(binary) do
+      {:ok, value}
+      when value >= minimum and value <= maximum and rem(value - minimum, step) == 0 ->
+        {:ok, value}
+
+      _error ->
+        {:error, :bad_request}
+    end
+  end
+
+  defp parse_integer(binary) do
+    try do
+      {:ok, :erlang.binary_to_integer(binary)}
+    catch
+      _kind, _reason -> {:error, :bad_request}
+    end
+  end
+
+  defp parse_hex_binary(binary)
+       when is_binary(binary) and byte_size(binary) > 0 and byte_size(binary) <= 12 and
+              rem(byte_size(binary), 2) == 0 do
+    parse_hex_binary(binary, [])
+  end
+
+  defp parse_hex_binary(_binary), do: {:error, :bad_request}
+
+  defp parse_hex_binary(<<>>, bytes),
+    do: {:ok, bytes |> :lists.reverse() |> :erlang.list_to_binary()}
+
+  defp parse_hex_binary(<<high, low, rest::binary>>, bytes) do
+    case {hex_nibble(high), hex_nibble(low)} do
+      {{:ok, high_value}, {:ok, low_value}} ->
+        parse_hex_binary(rest, [high_value * 16 + low_value | bytes])
+
+      _error ->
+        {:error, :bad_request}
+    end
+  end
+
+  defp hex_nibble(character) when character >= ?0 and character <= ?9,
+    do: {:ok, character - ?0}
+
+  defp hex_nibble(character) when character >= ?A and character <= ?F,
+    do: {:ok, character - ?A + 10}
+
+  defp hex_nibble(character) when character >= ?a and character <= ?f,
+    do: {:ok, character - ?a + 10}
+
+  defp hex_nibble(_character), do: :error
+
   defp parse_charge_current(current_binary) do
     try do
       {:ok, :erlang.binary_to_integer(current_binary)}
@@ -896,6 +1328,21 @@ defmodule APowersDashboardExample do
   defp parse_coulomb_action(<<"pause">>), do: {:ok, :suspended}
   defp parse_coulomb_action(_action), do: {:error, :bad_request}
 
+  defp hex_binary(binary) when is_binary(binary) do
+    binary
+    |> hex_bytes()
+    |> :erlang.iolist_to_binary()
+  end
+
+  defp hex_bytes(<<byte, rest::binary>>) do
+    [hex_digit(div(byte, 16)), hex_digit(rem(byte, 16)) | hex_bytes(rest)]
+  end
+
+  defp hex_bytes(<<>>), do: []
+
+  defp hex_digit(value) when value < 10, do: ?0 + value
+  defp hex_digit(value), do: ?A + value - 10
+
   defp json_snapshot(snapshot), do: json_value(snapshot)
 
   defp json_value({:ok, result}), do: json_value(result)
@@ -909,7 +1356,14 @@ defmodule APowersDashboardExample do
     )
   end
 
-  defp json_value(value) when is_tuple(value), do: :io_lib.format(~c"~p", [value])
+  defp json_value(value) when is_tuple(value),
+    do: value |> :erlang.tuple_to_list() |> json_value()
+
+  defp json_value(nil), do: :null
+
+  defp json_value(value) when is_list(value),
+    do: :lists.map(fn nested_value -> json_value(nested_value) end, value)
+
   defp json_value(:undefined), do: :null
   defp json_value(:unlimited), do: <<"unlimited">>
   defp json_value(:running), do: <<"running">>

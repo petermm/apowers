@@ -20,6 +20,9 @@ measurements, interrupts, sleep, and shutdown behavior on that exact hardware.
 Sleep and shutdown deserve particular care because a mistake can make a board
 appear bricked until power is removed.
 
+The prioritized implementation and validation work is tracked in
+[`TODO.md`](TODO.md).
+
 ## Supported devices
 
 | Model | Default I2C address | Highlights |

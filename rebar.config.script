@@ -1,0 +1,23 @@
+AllModels = ["axp192", "axp202", "axp2101"],
+SelectedModels =
+    case os:getenv("APOWERS_MODELS") of
+        false -> AllModels;
+        "all" -> AllModels;
+        Value -> [string:trim(Model) || Model <- string:tokens(Value, ",")]
+    end,
+case SelectedModels of
+    [] -> erlang:error({invalid_apowers_models, empty});
+    _ -> ok
+end,
+UnknownModels = SelectedModels -- AllModels,
+case UnknownModels of
+    [] -> ok;
+    _ -> erlang:error({unknown_apowers_models, UnknownModels})
+end,
+ModelPaths = fun
+    ("axp192") -> ["backends/axp19x/src", "backends/axp192/src"];
+    ("axp202") -> ["backends/axp19x/src", "backends/axp202/src"];
+    ("axp2101") -> ["backends/axp2101/src"]
+end,
+BackendPaths = lists:usort(lists:append([ModelPaths(Model) || Model <- SelectedModels])),
+lists:keystore(src_dirs, 1, CONFIG, {src_dirs, ["src" | BackendPaths]}).

@@ -1,0 +1,406 @@
+%% SPDX-License-Identifier: MIT
+-module(apowers_tests).
+
+-include_lib("eunit/include/eunit.hrl").
+
+axp192() ->
+    #{
+        16#00 => 0,
+        16#01 => 0,
+        16#03 => 16#03,
+        16#12 => 16#02,
+        16#23 => 16#16,
+        16#26 => 16#68,
+        16#27 => 16#48,
+        16#28 => 16#CF,
+        16#30 => 16#60,
+        16#31 => 16#03,
+        16#32 => 16#46,
+        16#33 => 16#C8,
+        16#34 => 16#41,
+        16#40 => 0,
+        16#41 => 0,
+        16#42 => 0,
+        16#43 => 0,
+        16#4A => 0,
+        16#82 => 16#83,
+        16#83 => 16#80,
+        16#84 => 16#32,
+        16#B8 => 0
+    }.
+
+axp202() ->
+    #{
+        16#00 => 0,
+        16#01 => 0,
+        16#03 => 16#41,
+        16#12 => 16#4E,
+        16#23 => 16#16,
+        16#27 => 16#68,
+        16#28 => 16#CF,
+        16#29 => 16#68,
+        16#30 => 16#60,
+        16#31 => 16#03,
+        16#32 => 16#46,
+        16#33 => 16#C8,
+        16#34 => 16#41,
+        16#40 => 0,
+        16#41 => 0,
+        16#42 => 0,
+        16#43 => 0,
+        16#44 => 0,
+        16#82 => 16#83,
+        16#83 => 16#80,
+        16#84 => 16#32,
+        16#90 => 16#02,
+        16#91 => 16#F0,
+        16#B8 => 0
+    }.
+
+axp2101() ->
+    #{
+        16#00 => 16#28,
+        16#01 => 16#30,
+        16#03 => 16#4A,
+        16#10 => 0,
+        16#15 => 6,
+        16#16 => 1,
+        16#18 => 16#02,
+        16#22 => 16#04,
+        16#24 => 16#04,
+        16#26 => 0,
+        16#30 => 16#1D,
+        16#34 => 16#0E,
+        16#35 => 16#D8,
+        16#36 => 16#03,
+        16#37 => 16#E8,
+        16#38 => 16#13,
+        16#39 => 16#88,
+        16#3A => 16#0C,
+        16#3B => 16#E4,
+        16#3C => 16#1C,
+        16#3D => 16#6A,
+        16#40 => 0,
+        16#41 => 0,
+        16#42 => 0,
+        16#48 => 0,
+        16#49 => 0,
+        16#4A => 0,
+        16#61 => 2,
+        16#62 => 4,
+        16#63 => 16#11,
+        16#64 => 2,
+        16#68 => 1,
+        16#80 => 16#05,
+        16#81 => 0,
+        16#82 => 18,
+        16#83 => 40,
+        16#84 => 105,
+        16#85 => 40,
+        16#86 => 10,
+        16#90 => 16#03,
+        16#91 => 0,
+        16#92 => 28,
+        16#93 => 28,
+        16#94 => 0,
+        16#95 => 0,
+        16#96 => 0,
+        16#97 => 0,
+        16#98 => 0,
+        16#99 => 0,
+        16#9A => 0,
+        16#A4 => 75
+    }.
+
+model_detection_test() ->
+    lists:foreach(
+        fun({Model, Address, Registers}) ->
+            Table = apowers_test_transport:start(#{Address => Registers}),
+            try
+                {ok, Pmic} = apowers:start_link(#{
+                    transport => apowers_test_transport,
+                    handle => Table,
+                    retry_delay_ms => 0
+                }),
+                try
+                    ?assertEqual({ok, Model}, apowers:model(Pmic)),
+                    ?assertMatch({ok, #{chip := Model, address := Address}}, apowers:probe(Pmic))
+                after
+                    ok = apowers:stop(Pmic)
+                end
+            after
+                ok = apowers_test_transport:stop(Table)
+            end
+        end,
+        [
+            {axp192, 16#34, axp192()},
+            {axp202, 16#35, axp202()},
+            {axp2101, 16#34, axp2101()}
+        ]
+    ).
+
+startup_is_non_destructive_test() ->
+    with_pmic(16#34, axp192(), axp192, fun(Pmic, Table) ->
+        ?assertMatch({ok, #{model := axp192, rails := #{dcdc1 := _}}}, apowers:capabilities(Pmic)),
+        ?assertEqual({ok, true}, apowers:capability(Pmic, coulomb_counter)),
+        ?assertEqual([], writes(apowers_test_transport:operations(Table)))
+    end).
+
+bounded_retries_test() ->
+    with_pmic(16#34, axp192(), axp192, fun(Pmic, Table) ->
+        ok = apowers_test_transport:fail_next_reads(Table, 16#34, 16#03, 2),
+        ?assertMatch({ok, #{chip_id := 16#03}}, apowers:probe(Pmic)),
+        Reads = [
+            Operation
+         || Operation = {read, 16#34, 16#03, 1} <-
+                apowers_test_transport:operations(Table)
+        ],
+        ?assertEqual(4, length(Reads))
+    end).
+
+battery_absence_is_not_discharge_test() ->
+    with_pmic(16#34, axp192(), axp192, fun(Pmic, _Table) ->
+        ?assertMatch(
+            {ok, #{
+                battery := absent,
+                battery_current_direction := none,
+                charger := no_battery
+            }},
+            apowers:status(Pmic)
+        )
+    end).
+
+rail_validation_and_protection_test() ->
+    with_pmic(16#34, axp192(), axp192, fun(Pmic, Table) ->
+        ?assertMatch(
+            {error, {invalid_rail_voltage_mv, dcdc2, 2300, _}},
+            apowers:configure_rails(Pmic, #{
+                dcdc1 => #{voltage_mv => 3300},
+                dcdc2 => #{voltage_mv => 2300}
+            })
+        ),
+        RailWrites = [
+            Operation
+         || Operation = {write, _, Register, _} <-
+                apowers_test_transport:operations(Table),
+            Register =:= 16#23 orelse Register =:= 16#26
+        ],
+        ?assertEqual([], RailWrites),
+        ?assertEqual(ok, apowers:set_protected_rails(Pmic, [dcdc3])),
+        ?assertEqual(
+            {error, {protected_rail, dcdc3}},
+            apowers:configure_rails(Pmic, #{dcdc3 => #{enabled => false}})
+        )
+    end).
+
+axp192_charger_and_counter_test() ->
+    with_pmic(16#34, axp192(), axp192, fun(Pmic, _Table) ->
+        ?assertMatch(
+            {error, {unsafe_charge_target_mv, 4360, _}},
+            apowers:configure_charger(Pmic, #{target_mv => 4360})
+        ),
+        ?assertEqual(
+            ok,
+            apowers:configure_charger(Pmic, #{
+                enabled => true,
+                current_ma => 100,
+                target_mv => 4100,
+                precharge_timeout_min => 40,
+                constant_current_timeout_hours => 8
+            })
+        ),
+        ?assertMatch(
+            {ok, #{enabled := true, current_ma := 100, target_mv := 4100}},
+            apowers:charger(Pmic)
+        ),
+        ?assertEqual(ok, apowers:set_coulomb_counter_state(Pmic, running)),
+        ?assertMatch({ok, #{state := running}}, apowers:coulomb_counter(Pmic))
+    end).
+
+axp192_tbeam_profile_test() ->
+    with_pmic(16#34, axp192(), axp192, fun(Pmic, _Table) ->
+        ?assertEqual(ok, apowers_tbeam:configure(Pmic)),
+        {ok, Rails} = apowers:rails(Pmic),
+        ?assertEqual(#{enabled => true, voltage_mv => 3300}, maps:get(dcdc1, Rails)),
+        ?assertEqual(false, maps:get(enabled, maps:get(dcdc2, Rails))),
+        ?assertEqual({ok, [dcdc1, dcdc3]}, apowers:protected_rails(Pmic))
+    end).
+
+axp202_vbus_encoding_test() ->
+    with_pmic(16#35, axp202(), axp202, fun(Pmic, Table) ->
+        ?assertMatch(
+            {ok, #{current_limit_ma := 900, voltage_limit_mv := 4400}},
+            apowers:vbus(Pmic)
+        ),
+        ?assertEqual(
+            ok,
+            apowers:configure_vbus(Pmic, #{
+                current_limit_ma => 100,
+                voltage_limit_mv => 4700,
+                voltage_limit_enabled => true
+            })
+        ),
+        ?assertEqual(16#7A, apowers_test_transport:register(Table, 16#35, 16#30) band 16#7B),
+        ?assertEqual(ok, apowers:configure_vbus(Pmic, #{current_limit_ma => unlimited})),
+        ?assertEqual(16#03, apowers_test_transport:register(Table, 16#35, 16#30) band 16#03)
+    end).
+
+axp202_rails_and_interrupts_test() ->
+    with_pmic(16#35, axp202(), axp202, fun(Pmic, Table) ->
+        ?assertEqual(
+            ok,
+            apowers:configure_rails(Pmic, #{
+                dcdc2 => #{enabled => true, voltage_mv => 2275},
+                ldo4 => #{enabled => true, voltage_mv => 2500},
+                ldoio => #{enabled => true, voltage_mv => 3000}
+            })
+        ),
+        ?assertEqual(16#3F, apowers_test_transport:register(Table, 16#35, 16#23) band 16#3F),
+        ?assertEqual(ok, apowers:enable_interrupts(Pmic, [vbus_inserted, timer_timeout])),
+        ok = apowers_test_transport:put_register(Table, 16#35, 16#48, 16#08),
+        ok = apowers_test_transport:put_register(Table, 16#35, 16#4C, 16#80),
+        ?assertEqual({ok, [vbus_inserted, timer_timeout]}, apowers:interrupt_status(Pmic))
+    end).
+
+axp2101_rails_test() ->
+    with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
+        {ok, #{rails := Capabilities}} = apowers:capabilities(Pmic),
+        ?assertEqual(14, map_size(Capabilities)),
+        ?assertEqual(
+            ok,
+            apowers:configure_rails(Pmic, #{
+                dcdc2 => #{enabled => true, voltage_mv => 1220},
+                dcdc3 => #{enabled => true, voltage_mv => 3300},
+                dcdc5 => #{enabled => true, voltage_mv => 1200},
+                aldo2 => #{enabled => true, voltage_mv => 3300}
+            })
+        ),
+        ?assertEqual(71, apowers_test_transport:register(Table, 16#34, 16#83) band 16#7F),
+        ?assertEqual(105, apowers_test_transport:register(Table, 16#34, 16#84) band 16#7F),
+        ?assertEqual(16#19, apowers_test_transport:register(Table, 16#34, 16#86) band 16#1F)
+    end).
+
+axp2101_charger_and_vbus_test() ->
+    with_pmic(16#34, axp2101(), axp2101, fun(Pmic, _Table) ->
+        ?assertMatch(
+            {error, {unsafe_charge_target_mv, 4350, _}},
+            apowers:configure_charger(Pmic, #{target_mv => 4350})
+        ),
+        ?assertEqual(
+            ok,
+            apowers:configure_charger(Pmic, #{
+                current_ma => 200,
+                target_mv => 4200,
+                precharge_current_ma => 75,
+                termination_current_ma => 50
+            })
+        ),
+        ?assertMatch(
+            {ok, #{
+                current_ma := 200,
+                target_mv := 4200,
+                precharge_current_ma := 75,
+                termination_current_ma := 50
+            }},
+            apowers:charger(Pmic)
+        ),
+        ?assertEqual(
+            ok,
+            apowers:configure_vbus(Pmic, #{
+                current_limit_ma => 1500,
+                voltage_limit_mv => 4360
+            })
+        ),
+        ?assertMatch(
+            {ok, #{current_limit_ma := 1500, voltage_limit_mv := 4360}},
+            apowers:vbus(Pmic)
+        )
+    end).
+
+axp2101_measurements_and_unsupported_counter_test() ->
+    with_pmic(16#34, axp2101(), axp2101, fun(Pmic, _Table) ->
+        ?assertMatch(
+            {ok, #{
+                battery := #{voltage_mv := 3800, percent := 75},
+                vbus := #{voltage_mv := 5000},
+                system := #{voltage_mv := 3300},
+                temperature := #{millicelsius := 22000}
+            }},
+            apowers:measurements(Pmic)
+        ),
+        ?assertEqual({error, {unsupported, coulomb_counter}}, apowers:coulomb_counter(Pmic)),
+        ?assertEqual(
+            {error, {unsupported_measurement, battery_current}},
+            apowers:measurement(Pmic, battery_current)
+        )
+    end).
+
+axp2101_adc_sleep_and_interrupt_test() ->
+    with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
+        ?assertEqual(ok, apowers:configure_adc(Pmic, #{channels => all})),
+        {ok, #{channels := Channels}} = apowers:adc(Pmic),
+        ?assert(lists:member(battery_voltage, Channels)),
+        ?assert(lists:member(temperature, Channels)),
+        ?assertNot(lists:member(ts, Channels)),
+        ?assertEqual(ok, apowers:enable_interrupts(Pmic, [power_key_short, charging_finished])),
+        ok = apowers_test_transport:put_register(Table, 16#34, 16#49, 16#08),
+        ok = apowers_test_transport:put_register(Table, 16#34, 16#4A, 16#10),
+        ?assertEqual({ok, [power_key_short, charging_finished]}, apowers:interrupt_status(Pmic)),
+        ?assertEqual(ok, apowers:sleep(Pmic)),
+        ?assertEqual(1, apowers_test_transport:register(Table, 16#34, 16#26) band 1)
+    end).
+
+unknown_chip_is_non_destructive_test() ->
+    Table = apowers_test_transport:start(#{16#34 => #{16#03 => 16#99}}),
+    PreviousTrapExit = process_flag(trap_exit, true),
+    #{level := PreviousLogLevel} = logger:get_primary_config(),
+    ok = logger:set_primary_config(level, emergency),
+    try
+        ?assertMatch(
+            {error, {pmic_not_found, _}},
+            apowers:start_link(#{
+                transport => apowers_test_transport,
+                handle => Table,
+                retry_delay_ms => 0
+            })
+        ),
+        receive
+            {'EXIT', _Pid, {pmic_not_found, _Attempts}} -> ok
+        after 0 ->
+            ok
+        end,
+        ?assertEqual([], writes(apowers_test_transport:operations(Table)))
+    after
+        ok = logger:set_primary_config(level, PreviousLogLevel),
+        process_flag(trap_exit, PreviousTrapExit),
+        ok = apowers_test_transport:stop(Table)
+    end.
+
+battery_estimator_test() ->
+    ?assertEqual({ok, 0}, apowers_battery:estimate_percent(2800)),
+    ?assertEqual({ok, 100}, apowers_battery:estimate_percent(4200)),
+    ?assertMatch(
+        {ok, Percent} when Percent > 0 andalso Percent < 100,
+        apowers_battery:estimate_percent(3800)
+    ).
+
+with_pmic(Address, Registers, Model, Test) ->
+    Table = apowers_test_transport:start(#{Address => Registers}),
+    try
+        {ok, Pmic} = apowers:start_link(#{
+            transport => apowers_test_transport,
+            handle => Table,
+            model => Model,
+            retry_delay_ms => 0
+        }),
+        try
+            Test(Pmic, Table)
+        after
+            ok = apowers:stop(Pmic)
+        end
+    after
+        ok = apowers_test_transport:stop(Table)
+    end.
+
+writes(Operations) ->
+    [Operation || Operation = {write, _, _, _} <- Operations].

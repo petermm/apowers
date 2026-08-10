@@ -1,0 +1,282 @@
+# APowers
+
+APowers is a pure Erlang driver for X-Powers power-management ICs (PMICs),
+designed for AtomVM and testable on ordinary Erlang/OTP. It provides one
+process-owned, capability-driven API across the AXP192, AXP202, and AXP2101.
+
+One `apowers` process owns one PMIC and serializes every register operation.
+Starting it probes and identifies the chip without changing rails, charging,
+ADC configuration, or power policy.
+
+## Project status
+
+APowers is pre-1.0. Its register encodings and control paths have automated
+tests for all three backends. The AXP192 has also been exercised on a
+LilyGO/TTGO T-Beam; the AXP202 and AXP2101 backends still need comparable
+hardware-in-the-loop coverage.
+
+Before shipping a board product, verify its rail map, charging limits, analog
+measurements, interrupts, sleep, and shutdown behavior on that exact hardware.
+Sleep and shutdown deserve particular care because a mistake can make a board
+appear bricked until power is removed.
+
+## Supported devices
+
+| Model | Default I2C address | Highlights |
+| --- | ---: | --- |
+| AXP192 | `0x34` | Coulomb counter, three DCDC rails, T-Beam helper |
+| AXP202 | `0x35` | Coulomb counter, LDO4/LDOIO, 900 mA VBUS limit |
+| AXP2101 | `0x34` | Hardware battery percentage, 14 rails, sleep mode |
+
+Hardware differences are intentionally visible. Unsupported operations return
+an error such as `{error, {unsupported, coulomb_counter}}`; APowers never
+invents a value to make models look identical.
+
+## Installation
+
+### Mix or ExAtomVM
+
+Use a path dependency while developing locally:
+
+```elixir
+defp deps do
+  [
+    {:apowers, path: "../apowers"}
+  ]
+end
+```
+
+### rebar3
+
+Declare the application in `rebar.config`:
+
+```erlang
+{deps, [apowers]}.
+```
+
+Then place or link this repository into the application's `_checkouts`
+directory. A checkout overrides the dependency source during local development:
+
+```shell
+mkdir -p _checkouts
+ln -s /absolute/path/to/apowers _checkouts/apowers
+rebar3 compile
+```
+
+See the rebar3 documentation for
+[`_checkouts`](https://www.rebar3.org/docs/configuration/dependencies/#checkout-dependencies)
+and replace the local dependency with a Git or Hex source when APowers is
+published.
+
+## AtomVM quick start
+
+```erlang
+I2C = i2c:open([{sda, 21}, {scl, 22}, {clock_speed_hz, 100000}]),
+{ok, Pmic} = apowers:start_link(#{i2c => I2C}),
+
+{ok, Model} = apowers:model(Pmic),
+{ok, Capabilities} = apowers:capabilities(Pmic),
+
+ok = apowers:configure_charger(Pmic, #{
+    enabled => true,
+    current_ma => 100,
+    target_mv => 4100
+}),
+
+{ok, Status} = apowers:status(Pmic),
+{ok, Measurements} = apowers:measurements(Pmic).
+```
+
+The model may be fixed when a firmware image contains only one backend:
+
+```erlang
+{ok, Pmic} = apowers:start_link(power, #{
+    i2c => I2C,
+    model => axp192,
+    address => 16#34,
+    protected_rails => [dcdc1, dcdc3]
+}).
+```
+
+The first argument registers the process as `power`. Omit it for an unregistered
+process. Applications must not use the raw I2C handle for the same PMIC while
+the `apowers` process is running.
+
+## Capability-driven use
+
+`apowers:capabilities/1` describes the active model's rails, allowed voltages,
+charger settings, ADC channels, measurements, interrupts, and feature atoms.
+Use it instead of branching only on the model name:
+
+```erlang
+{ok, ChargerCaps} = apowers:capability(Pmic, charger),
+AllowedCurrents = maps:get(current_ma, ChargerCaps),
+true = lists:member(100, AllowedCurrents),
+ok = apowers:configure_charger(Pmic, #{current_ma => 100}).
+```
+
+Feature-only capabilities return `{ok, true}` when present:
+
+```erlang
+case apowers:capability(Pmic, coulomb_counter) of
+    {ok, true} -> read_counter(Pmic);
+    {error, {unsupported, coulomb_counter}} -> unsupported
+end.
+```
+
+## API overview
+
+| Area | Read | Configure or act |
+| --- | --- | --- |
+| Device | `model/1`, `probe/1`, `capabilities/1`, `capability/2` | `start_link/1,2`, `stop/1` |
+| Status | `status/1` | — |
+| Rails | `rails/1`, `rail/2`, `protected_rails/1` | `configure_rails/2`, `set_protected_rails/2` |
+| Charger | `charger/1` | `configure_charger/2` |
+| VBUS input | `vbus/1` | `configure_vbus/2` |
+| ADC | `adc/1`, `measurements/1`, `measurement/2` | `configure_adc/2` |
+| Power policy | `power_config/1` | `configure_power/2`, `sleep/1`, `shutdown/1` |
+| Charge counter | `coulomb_counter/1` | `set_coulomb_counter_state/2`, `clear_coulomb_counter/1` |
+| Interrupts | `interrupt_status/1` | `enable_interrupts/2`, `disable_interrupts/2`, `clear_interrupts/1` |
+
+All calls return `ok`, `{ok, Value}`, or `{error, Reason}`. Configuration maps
+reject unknown keys and invalid values before applying them.
+
+## Rails and charging safety
+
+```erlang
+ok = apowers:configure_rails(Pmic, #{
+    dcdc1 => #{voltage_mv => 3300, enabled => true},
+    ldo2 => #{voltage_mv => 3300, enabled => true},
+    dcdc2 => #{enabled => false}
+}).
+```
+
+The whole rail map is validated before the first write. Requested disables are
+applied first, followed by voltages and then requested enables. Protected rails
+reject ordinary disable requests.
+
+Charger changes are validated and applied with charging temporarily disabled.
+The AXP192/AXP202 4.36 V target and AXP2101 4.35/4.40 V targets require
+`allow_unsafe_high_voltage => true` in the same request. Use that escape hatch
+only with a cell explicitly rated for the requested voltage.
+
+## Charge counter
+
+The AXP192 and AXP202 provide a hardware coulomb counter. APowers reports the
+signed accumulated result as integer microamp-hours and retains the raw
+register counts for diagnostics:
+
+```erlang
+case apowers:capability(Pmic, coulomb_counter) of
+    {ok, true} ->
+        ok = apowers:set_coulomb_counter_state(Pmic, running),
+        {ok, Counter} = apowers:coulomb_counter(Pmic),
+        NetMicroampHours = maps:get(net_microamp_hours, Counter),
+        CounterState = maps:get(state, Counter),
+        {NetMicroampHours, CounterState};
+    {error, {unsupported, coulomb_counter}} ->
+        unsupported
+end.
+```
+
+`charge_raw`, `discharge_raw`, and `net_raw` are chip counts, not current or
+capacity. `clear_coulomb_counter/1` irreversibly resets the accumulated counts.
+The AXP2101 has a fuel-gauge percentage but does not expose this counter.
+
+## Interrupts
+
+Interrupts use model-independent event atoms where the hardware permits it.
+Query the supported list before enabling optional events:
+
+```erlang
+{ok, SupportedEvents} = apowers:capability(Pmic, interrupts),
+WantedEvents = [
+    Event
+    || Event <- [vbus_inserted, battery_removed],
+       lists:member(Event, SupportedEvents)
+],
+ok = apowers:enable_interrupts(Pmic, WantedEvents),
+
+{ok, PendingEvents} = apowers:interrupt_status(Pmic),
+ok = apowers:clear_interrupts(Pmic).
+```
+
+Reading interrupt status does not acknowledge it. Clearing acknowledges all
+currently latched events using the chip's write-one-to-clear registers.
+
+## Units and returned data
+
+Converted values are integers:
+
+- voltage: millivolts (`*_mv`)
+- current: microamps (`*_ua`)
+- temperature: millicelsius (`millicelsius`)
+- accumulated charge: microamp-hours (`*_microamp_hours`)
+
+Raw status, ADC, and counter values remain in returned maps for diagnostics.
+Callers should treat keys not documented as converted units as diagnostic data
+that may vary between models.
+
+## Optional helpers
+
+- `apowers_tbeam:configure/1` applies the AXP192 LilyGO/TTGO T-Beam rail policy.
+- `apowers_battery:estimate_percent/1` provides a deliberately approximate,
+  voltage-only lithium-ion estimate for chips without a hardware percentage.
+
+## Custom transports
+
+AtomVM I2C is used with the `i2c` start option. A host or test transport can
+implement `apowers_transport` and be supplied explicitly:
+
+```erlang
+{ok, Pmic} = apowers:start_link(#{
+    transport => my_transport,
+    handle => Handle,
+    model => axp202
+}).
+```
+
+Transport errors are retried twice by default with a 2 ms delay. Configure
+those values with `retries` and `retry_delay_ms`.
+
+## Model-selective builds
+
+All backends are compiled by default. Resource-constrained firmware can select
+one or more without changing the public API:
+
+```shell
+APOWERS_MODELS=axp192 rebar3 clean
+APOWERS_MODELS=axp192 rebar3 compile
+APOWERS_MODELS=axp192 mix deps.compile apowers --force
+```
+
+The accepted values are `axp192`, `axp202`, and `axp2101`; comma-separated
+combinations are supported. AXP192 and AXP202 builds also include their shared
+AXP19x register implementation. Clean before changing the selection, and start
+a subset build with an explicit `model` rather than `auto`.
+
+## Development
+
+```shell
+rebar3 fmt --write
+rebar3 compile
+rebar3 eunit
+rebar3 edoc
+```
+
+The project pins erlfmt 1.8.0; use `rebar3 fmt --check` to verify formatting
+without changing files. The register tests use an in-memory transport and do
+not require PMIC hardware. The CI configuration targets Erlang/OTP 27. The
+current local validation baseline is Erlang/OTP 29, rebar3 3.27.0, Elixir
+1.20.0, and AtomVM `v0.7.0-alpha.1-288-gc5902e6f4`.
+
+## Provenance
+
+Register definitions and behavior were cross-checked against
+[XPowersLib](https://github.com/lewisxhe/XPowersLib), locally at revision
+`v0.3.3-11-gd699758`. APowers is an independent Erlang implementation and is
+not an official X-Powers or XPowersLib project.
+
+## License
+
+MIT

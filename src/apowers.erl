@@ -1,0 +1,361 @@
+%% SPDX-License-Identifier: MIT
+%%
+%% @doc Unified, process-based API for X-Powers PMICs.
+%%
+%% One process owns a PMIC and serializes every register transaction.  The
+%% model may be selected explicitly or detected from the chip ID.  Startup is
+%% intentionally non-destructive: it probes and reads bookkeeping state but
+%% never changes a rail or charger setting.
+-module(apowers).
+-behaviour(gen_server).
+
+-export([
+    start_link/1,
+    start_link/2,
+    stop/1,
+    model/1,
+    probe/1,
+    capabilities/1,
+    capability/2,
+    status/1,
+    rails/1,
+    rail/2,
+    configure_rails/2,
+    protected_rails/1,
+    set_protected_rails/2,
+    charger/1,
+    configure_charger/2,
+    vbus/1,
+    configure_vbus/2,
+    adc/1,
+    configure_adc/2,
+    measurements/1,
+    measurement/2,
+    power_config/1,
+    configure_power/2,
+    coulomb_counter/1,
+    set_coulomb_counter_state/2,
+    clear_coulomb_counter/1,
+    interrupt_mask/1,
+    interrupt_status/1,
+    enable_interrupts/2,
+    disable_interrupts/2,
+    clear_interrupts/1,
+    sleep/1,
+    shutdown/1
+]).
+
+-export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
+
+-type device() :: pid() | atom().
+-type model() :: axp192 | axp202 | axp2101.
+-type model_option() :: auto | model().
+-type rail() :: atom().
+-type measurement_channel() :: atom().
+-type interrupt_event() :: atom().
+-type coulomb_state() :: running | suspended | disabled | enabled_unknown.
+-type rail_configuration() :: #{rail() => #{enabled => boolean(), voltage_mv => integer()}}.
+-type options() ::
+    #{
+        i2c := term(),
+        model => model_option(),
+        address => 0..127,
+        protected_rails => [rail()],
+        retries => non_neg_integer(),
+        retry_delay_ms => non_neg_integer()
+    }
+    | #{
+        transport := module(),
+        handle := term(),
+        model => model_option(),
+        address => 0..127,
+        protected_rails => [rail()],
+        retries => non_neg_integer(),
+        retry_delay_ms => non_neg_integer()
+    }.
+
+-export_type([
+    device/0,
+    model/0,
+    model_option/0,
+    rail/0,
+    measurement_channel/0,
+    interrupt_event/0,
+    coulomb_state/0,
+    rail_configuration/0,
+    options/0
+]).
+
+-spec start_link(options()) -> {ok, pid()} | {error, term()}.
+start_link(Options) -> gen_server:start_link(?MODULE, Options, []).
+
+%% @doc Start a locally registered PMIC process suitable for a supervisor.
+-spec start_link(atom(), options()) -> {ok, pid()} | {error, term()}.
+start_link(Name, Options) when is_atom(Name) ->
+    gen_server:start_link({local, Name}, ?MODULE, Options, []);
+start_link(Name, _Options) ->
+    {error, {invalid_name, Name}}.
+
+-spec stop(device()) -> ok.
+stop(Device) -> gen_server:stop(Device).
+
+-spec model(device()) -> {ok, model()}.
+model(Device) -> call(Device, model).
+
+-spec probe(device()) -> {ok, map()} | {error, term()}.
+probe(Device) -> call(Device, probe).
+
+-spec capabilities(device()) -> {ok, map()}.
+capabilities(Device) -> call(Device, capabilities).
+
+-spec capability(device(), atom()) -> {ok, term()} | {error, term()}.
+capability(Device, Feature) -> call(Device, {capability, Feature}).
+
+-spec status(device()) -> {ok, map()} | {error, term()}.
+status(Device) -> call(Device, status).
+
+-spec rails(device()) -> {ok, map()} | {error, term()}.
+rails(Device) -> call(Device, rails).
+
+-spec rail(device(), rail()) -> {ok, map()} | {error, term()}.
+rail(Device, Rail) -> call(Device, {rail, Rail}).
+
+%% @doc Validate and apply a multi-rail transaction.
+%%
+%% Rails requested off are disabled first, then voltages are programmed, then
+%% rails requested on are enabled.  Every value is validated before the first
+%% register write.
+-spec configure_rails(device(), rail_configuration()) -> ok | {error, term()}.
+configure_rails(Device, Config) -> call(Device, {configure_rails, Config}).
+
+-spec protected_rails(device()) -> {ok, [rail()]}.
+protected_rails(Device) -> call(Device, protected_rails).
+
+-spec set_protected_rails(device(), [rail()]) -> ok | {error, term()}.
+set_protected_rails(Device, Rails) -> call(Device, {set_protected_rails, Rails}).
+
+-spec charger(device()) -> {ok, map()} | {error, term()}.
+charger(Device) -> call(Device, charger).
+
+-spec configure_charger(device(), map()) -> ok | {error, term()}.
+configure_charger(Device, Config) -> call(Device, {configure_charger, Config}).
+
+-spec vbus(device()) -> {ok, map()} | {error, term()}.
+vbus(Device) -> call(Device, vbus).
+
+-spec configure_vbus(device(), map()) -> ok | {error, term()}.
+configure_vbus(Device, Config) -> call(Device, {configure_vbus, Config}).
+
+-spec adc(device()) -> {ok, map()} | {error, term()}.
+adc(Device) -> call(Device, adc).
+
+-spec configure_adc(device(), map()) -> ok | {error, term()}.
+configure_adc(Device, Config) -> call(Device, {configure_adc, Config}).
+
+-spec measurements(device()) -> {ok, map()} | {error, term()}.
+measurements(Device) -> call(Device, measurements).
+
+-spec measurement(device(), measurement_channel()) -> {ok, term()} | {error, term()}.
+measurement(Device, Channel) -> call(Device, {measurement, Channel}).
+
+-spec power_config(device()) -> {ok, map()} | {error, term()}.
+power_config(Device) -> call(Device, power_config).
+
+-spec configure_power(device(), map()) -> ok | {error, term()}.
+configure_power(Device, Config) -> call(Device, {configure_power, Config}).
+
+-spec coulomb_counter(device()) -> {ok, map()} | {error, term()}.
+coulomb_counter(Device) -> call(Device, coulomb_counter).
+
+-spec set_coulomb_counter_state(device(), coulomb_state()) -> ok | {error, term()}.
+set_coulomb_counter_state(Device, CounterState) ->
+    call(Device, {set_coulomb_counter_state, CounterState}).
+
+-spec clear_coulomb_counter(device()) -> ok | {error, term()}.
+clear_coulomb_counter(Device) -> call(Device, clear_coulomb_counter).
+
+-spec interrupt_mask(device()) -> {ok, [interrupt_event()]} | {error, term()}.
+interrupt_mask(Device) -> call(Device, interrupt_mask).
+
+-spec interrupt_status(device()) -> {ok, [interrupt_event()]} | {error, term()}.
+interrupt_status(Device) -> call(Device, interrupt_status).
+
+-spec enable_interrupts(device(), [interrupt_event()] | all) -> ok | {error, term()}.
+enable_interrupts(Device, Events) -> call(Device, {set_interrupts_enabled, Events, true}).
+
+-spec disable_interrupts(device(), [interrupt_event()] | all) -> ok | {error, term()}.
+disable_interrupts(Device, Events) -> call(Device, {set_interrupts_enabled, Events, false}).
+
+-spec clear_interrupts(device()) -> ok | {error, term()}.
+clear_interrupts(Device) -> call(Device, clear_interrupts).
+
+-spec sleep(device()) -> ok | {error, term()}.
+sleep(Device) -> call(Device, sleep).
+
+-spec shutdown(device()) -> ok | {error, term()}.
+shutdown(Device) -> call(Device, shutdown).
+
+call(Device, Request) -> gen_server:call(Device, Request).
+
+init(Options) ->
+    case apowers_bus:new(Options) of
+        {ok, BaseBus} -> initialize(Options, BaseBus);
+        Error -> {stop, unwrap_error(Error)}
+    end.
+
+initialize(Options, BaseBus) ->
+    RequestedModel = maps:get(model, Options, auto),
+    case select_backend(RequestedModel, maps:find(address, Options), BaseBus) of
+        {ok, Backend, Bus, Probe} ->
+            Capabilities = Backend:capabilities(),
+            Protected = maps:get(protected_rails, Options, []),
+            case validate_protected_rails(Protected, Capabilities) of
+                ok ->
+                    case Backend:init(Bus) of
+                        {ok, BackendState} ->
+                            {ok, #{
+                                backend => Backend,
+                                backend_state => BackendState,
+                                bus => Bus,
+                                capabilities => Capabilities,
+                                probe => Probe,
+                                protected_rails => Protected
+                            }};
+                        Error ->
+                            {stop, unwrap_error(Error)}
+                    end;
+                Error ->
+                    {stop, unwrap_error(Error)}
+            end;
+        Error ->
+            {stop, unwrap_error(Error)}
+    end.
+
+handle_call(model, _From, State) ->
+    reply({ok, maps:get(model, maps:get(capabilities, State))}, State);
+handle_call(probe, _From, State) ->
+    dispatch(probe, State);
+handle_call(capabilities, _From, State) ->
+    reply({ok, maps:get(capabilities, State)}, State);
+handle_call({capability, Feature}, _From, State) ->
+    Capabilities = maps:get(capabilities, State),
+    case maps:find(Feature, Capabilities) of
+        {ok, Value} ->
+            reply({ok, Value}, State);
+        error ->
+            case lists:member(Feature, maps:get(features, Capabilities, [])) of
+                true -> reply({ok, true}, State);
+                false -> reply({error, {unsupported, Feature}}, State)
+            end
+    end;
+handle_call(protected_rails, _From, State) ->
+    reply({ok, maps:get(protected_rails, State)}, State);
+handle_call({set_protected_rails, Rails}, _From, State) ->
+    case validate_protected_rails(Rails, maps:get(capabilities, State)) of
+        ok -> reply(ok, State#{protected_rails := Rails});
+        Error -> reply(Error, State)
+    end;
+handle_call({configure_rails, Config} = Request, _From, State) ->
+    case apowers_rail:protected_violation(Config, maps:get(protected_rails, State)) of
+        ok -> dispatch(Request, State);
+        Error -> reply(Error, State)
+    end;
+handle_call({measurement, Channel} = Request, _From, State) ->
+    case lists:member(Channel, maps:get(measurements, maps:get(capabilities, State), [])) of
+        true -> dispatch(Request, State);
+        false -> reply({error, {unsupported_measurement, Channel}}, State)
+    end;
+handle_call(Request, _From, State) ->
+    dispatch(Request, State).
+
+handle_cast(_Request, State) -> {noreply, State}.
+handle_info(_Info, State) -> {noreply, State}.
+terminate(_Reason, _State) -> ok.
+
+dispatch(Request, State) ->
+    Backend = maps:get(backend, State),
+    Bus = maps:get(bus, State),
+    BackendState = maps:get(backend_state, State),
+    {Reply, NewBackendState} = Backend:handle_request(Request, Bus, BackendState),
+    reply(Reply, State#{backend_state := NewBackendState}).
+
+reply(Result, State) -> {reply, Result, State}.
+
+select_backend(auto, AddressOption, BaseBus) ->
+    Addresses =
+        case AddressOption of
+            {ok, Address} -> [Address];
+            error -> [16#34, 16#35]
+        end,
+    auto_probe(Addresses, BaseBus, []);
+select_backend(Model, AddressOption, BaseBus) ->
+    case backend(Model) of
+        {ok, Backend} ->
+            Address =
+                case AddressOption of
+                    {ok, Explicit} -> Explicit;
+                    error -> Backend:default_address()
+                end,
+            probe_backend(Backend, Address, BaseBus);
+        Error ->
+            Error
+    end.
+
+auto_probe([], _BaseBus, Attempts) ->
+    {error, {pmic_not_found, lists:reverse(Attempts)}};
+auto_probe([Address | Rest], BaseBus, Attempts) ->
+    case apowers_bus:with_address(BaseBus, Address) of
+        {ok, Bus} ->
+            case apowers_bus:read_register(Bus, 16#03) of
+                {ok, ChipId} ->
+                    case backend_from_chip_id(ChipId) of
+                        {ok, Backend} ->
+                            probe_backend(Backend, Address, BaseBus);
+                        error ->
+                            auto_probe(Rest, BaseBus, [
+                                {Address, {unexpected_chip_id, ChipId}} | Attempts
+                            ])
+                    end;
+                Error ->
+                    auto_probe(Rest, BaseBus, [{Address, Error} | Attempts])
+            end;
+        Error ->
+            Error
+    end.
+
+probe_backend(Backend, Address, BaseBus) ->
+    case apowers_bus:with_address(BaseBus, Address) of
+        {ok, Bus} ->
+            case Backend:probe(Bus) of
+                {ok, Probe} -> {ok, Backend, Bus, Probe};
+                Error -> Error
+            end;
+        Error ->
+            Error
+    end.
+
+backend(axp192) -> {ok, apowers_axp192};
+backend(axp202) -> {ok, apowers_axp202};
+backend(axp2101) -> {ok, apowers_axp2101};
+backend(Model) -> {error, {unsupported_model, Model}}.
+
+backend_from_chip_id(16#03) -> {ok, apowers_axp192};
+backend_from_chip_id(16#41) -> {ok, apowers_axp202};
+backend_from_chip_id(16#4A) -> {ok, apowers_axp2101};
+backend_from_chip_id(_ChipId) -> error.
+
+validate_protected_rails(Rails, #{rails := RailCapabilities}) when is_list(Rails) ->
+    validate_protected_rails_list(Rails, RailCapabilities);
+validate_protected_rails(Rails, _Capabilities) ->
+    {error, {invalid_protected_rails, Rails}}.
+
+validate_protected_rails_list([], _Capabilities) ->
+    ok;
+validate_protected_rails_list([Rail | Rest], Capabilities) ->
+    case maps:is_key(Rail, Capabilities) of
+        true -> validate_protected_rails_list(Rest, Capabilities);
+        false -> {error, {unsupported_rail, Rail}}
+    end.
+
+unwrap_error({error, Reason}) -> Reason;
+unwrap_error(Reason) -> Reason.

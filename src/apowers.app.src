@@ -1,0 +1,9 @@
+{application, apowers, [
+    {description, "Unified Erlang driver for X-Powers PMICs"},
+    {vsn, "0.1.0"},
+    {registered, []},
+    {applications, [kernel, stdlib]},
+    {env, []},
+    {licenses, ["MIT"]},
+    {links, []}
+]}.

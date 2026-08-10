@@ -44,6 +44,9 @@
     configure_backup_charger/2,
     batfet/1,
     configure_batfet/2,
+    watchdog/1,
+    configure_watchdog/2,
+    feed_watchdog/1,
     gpio/2,
     configure_gpio/3,
     set_gpio_output/3,
@@ -223,6 +226,15 @@ batfet(Device) -> call(Device, batfet).
 -spec configure_batfet(device(), map()) -> ok | {error, term()}.
 configure_batfet(Device, Config) -> call(Device, {configure_batfet, Config}).
 
+-spec watchdog(device()) -> {ok, map()} | {error, term()}.
+watchdog(Device) -> call(Device, watchdog).
+
+-spec configure_watchdog(device(), map()) -> ok | {error, term()}.
+configure_watchdog(Device, Config) -> call(Device, {configure_watchdog, Config}).
+
+-spec feed_watchdog(device()) -> ok | {error, term()}.
+feed_watchdog(Device) -> call(Device, feed_watchdog).
+
 -spec gpio(device(), gpio_pin()) -> {ok, map()} | {error, term()}.
 gpio(Device, Pin) -> call(Device, {gpio, Pin}).
 
@@ -358,6 +370,12 @@ handle_call(batfet = Request, _From, State) ->
     dispatch_if_capable(batfet, Request, State);
 handle_call({configure_batfet, _Config} = Request, _From, State) ->
     dispatch_if_capable(batfet, Request, State);
+handle_call(watchdog = Request, _From, State) ->
+    dispatch_if_capable(watchdog, Request, State);
+handle_call({configure_watchdog, _Config} = Request, _From, State) ->
+    dispatch_if_capable(watchdog, Request, State);
+handle_call(feed_watchdog = Request, _From, State) ->
+    dispatch_if_capable(watchdog, Request, State);
 handle_call({gpio, _Pin} = Request, _From, State) ->
     dispatch_if_capable(gpio, Request, State);
 handle_call({configure_gpio, _Pin, _Config} = Request, _From, State) ->

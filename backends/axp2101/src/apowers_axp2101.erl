@@ -11,6 +11,7 @@
 -define(COMMON_CONFIG, 16#10).
 -define(BATFET_CONTROL, 16#12).
 -define(CHARGE_CONTROL, 16#18).
+-define(WATCHDOG_CONTROL, 16#19).
 -define(INPUT_VOLTAGE_LIMIT, 16#15).
 -define(INPUT_CURRENT_LIMIT, 16#16).
 -define(POWER_OFF_ENABLE, 16#22).
@@ -55,6 +56,7 @@ capabilities() ->
         power_key => power_key_capabilities(),
         charging_led => #{modes => charging_led_modes()},
         batfet => #{power_off_on_battery_enabled => true},
+        watchdog => watchdog_capabilities(),
         adc => #{channels => adc_channels()},
         measurements => [battery_voltage, battery_percent, vbus, system_voltage, temperature, ts],
         interrupts => interrupt_events(),
@@ -71,7 +73,8 @@ capabilities() ->
             power_key,
             shutdown,
             sleep,
-            vbus_limits
+            vbus_limits,
+            watchdog
         ]
     }.
 
@@ -137,6 +140,12 @@ handle_request(batfet, Bus, State) ->
     result(batfet(Bus), State);
 handle_request({configure_batfet, Config}, Bus, State) ->
     result(configure_batfet(Bus, Config), State);
+handle_request(watchdog, Bus, State) ->
+    result(watchdog(Bus), State);
+handle_request({configure_watchdog, Config}, Bus, State) ->
+    result(configure_watchdog(Bus, Config), State);
+handle_request(feed_watchdog, Bus, State) ->
+    result(feed_watchdog(Bus), State);
 handle_request(timer, _Bus, State) ->
     {{error, {unsupported, timer}}, State};
 handle_request({configure_timer, _Config}, _Bus, State) ->
@@ -267,6 +276,133 @@ configure_batfet(Bus, Config) when is_map(Config) ->
     end;
 configure_batfet(_Bus, Config) ->
     {error, {invalid_batfet_configuration, Config}}.
+
+watchdog(Bus) ->
+    case apowers_bus:read_registers(Bus, ?CHARGE_CONTROL, 2) of
+        {ok, <<Enable:8, Control:8>>} ->
+            {ok, #{
+                enabled => bit(Enable, 16#01),
+                timeout_seconds => watchdog_timeout(Control band 16#07),
+                action => watchdog_action((Control band 16#30) bsr 4),
+                raw => #{enable => Enable, control => Control}
+            }};
+        Error ->
+            Error
+    end.
+
+configure_watchdog(_Bus, Config) when is_map(Config), map_size(Config) =:= 0 ->
+    {error, empty_watchdog_configuration};
+configure_watchdog(Bus, Config) when is_map(Config) ->
+    case validate_watchdog_config(Config) of
+        {ok, Values} ->
+            apowers_config:execute(watchdog, watchdog_actions(Bus, Values));
+        Error ->
+            Error
+    end;
+configure_watchdog(_Bus, Config) ->
+    {error, {invalid_watchdog_configuration, Config}}.
+
+validate_watchdog_config(Config) ->
+    case unknown_keys(Config, [enabled, timeout_seconds, action]) of
+        [] ->
+            case
+                first_error([
+                    validate_boolean(Config, enabled),
+                    validate_member(
+                        Config,
+                        timeout_seconds,
+                        maps:get(timeout_seconds, watchdog_capabilities())
+                    ),
+                    validate_member(Config, action, maps:get(actions, watchdog_capabilities()))
+                ])
+            of
+                ok -> {ok, Config};
+                Error -> Error
+            end;
+        Unknown ->
+            {error, {unknown_watchdog_options, Unknown}}
+    end.
+
+watchdog_actions(Bus, Values) ->
+    Disable =
+        case maps:find(enabled, Values) of
+            {ok, false} -> [watchdog_enable_action(Bus, false)];
+            _ -> []
+        end,
+    Settings =
+        case maps:is_key(timeout_seconds, Values) orelse maps:is_key(action, Values) of
+            true -> [{settings, fun() -> set_watchdog_settings(Bus, Values) end}];
+            false -> []
+        end,
+    Enable =
+        case maps:find(enabled, Values) of
+            {ok, true} -> [watchdog_enable_action(Bus, true)];
+            _ -> []
+        end,
+    Disable ++ Settings ++ Enable.
+
+watchdog_enable_action(Bus, Enabled) ->
+    {{enabled, Enabled}, fun() ->
+        Bits =
+            case Enabled of
+                true -> 1;
+                false -> 0
+            end,
+        apowers_bus:update_register(Bus, ?CHARGE_CONTROL, 16#01, Bits)
+    end}.
+
+set_watchdog_settings(Bus, Values) ->
+    case apowers_bus:read_register(Bus, ?WATCHDOG_CONTROL) of
+        {ok, Old} ->
+            Timeout = maps:get(timeout_seconds, Values, watchdog_timeout(Old band 16#07)),
+            Action = maps:get(action, Values, watchdog_action((Old band 16#30) bsr 4)),
+            Bits = watchdog_timeout_bits(Timeout) bor (watchdog_action_bits(Action) bsl 4),
+            apowers_bus:write_register(Bus, ?WATCHDOG_CONTROL, (Old band 16#C0) bor Bits);
+        Error ->
+            Error
+    end.
+
+feed_watchdog(Bus) ->
+    case apowers_bus:read_register(Bus, ?CHARGE_CONTROL) of
+        {ok, Enable} when Enable band 16#01 =/= 0 ->
+            apowers_bus:update_register(Bus, ?WATCHDOG_CONTROL, 16#08, 16#08);
+        {ok, _Enable} ->
+            {error, watchdog_disabled};
+        Error ->
+            Error
+    end.
+
+watchdog_capabilities() ->
+    #{
+        timeout_seconds => [1, 2, 4, 8, 16, 32, 64, 128],
+        actions => [
+            interrupt_only,
+            interrupt_and_system_reset,
+            interrupt_reset_and_pull_pwrok,
+            interrupt_reset_and_power_cycle_outputs
+        ]
+    }.
+
+watchdog_timeout(Bits) -> 1 bsl Bits.
+
+watchdog_timeout_bits(1) -> 0;
+watchdog_timeout_bits(2) -> 1;
+watchdog_timeout_bits(4) -> 2;
+watchdog_timeout_bits(8) -> 3;
+watchdog_timeout_bits(16) -> 4;
+watchdog_timeout_bits(32) -> 5;
+watchdog_timeout_bits(64) -> 6;
+watchdog_timeout_bits(128) -> 7.
+
+watchdog_action(0) -> interrupt_only;
+watchdog_action(1) -> interrupt_and_system_reset;
+watchdog_action(2) -> interrupt_reset_and_pull_pwrok;
+watchdog_action(3) -> interrupt_reset_and_power_cycle_outputs.
+
+watchdog_action_bits(interrupt_only) -> 0;
+watchdog_action_bits(interrupt_and_system_reset) -> 1;
+watchdog_action_bits(interrupt_reset_and_pull_pwrok) -> 2;
+watchdog_action_bits(interrupt_reset_and_power_cycle_outputs) -> 3.
 
 rails(Bus) ->
     case apowers_bus:read_registers(Bus, ?DCDC_ENABLE, 7) of

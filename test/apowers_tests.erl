@@ -122,6 +122,7 @@ axp2101() ->
         16#15 => 6,
         16#16 => 1,
         16#18 => 16#02,
+        16#19 => 16#06,
         16#22 => 16#04,
         16#24 => 16#04,
         16#26 => 0,
@@ -880,6 +881,69 @@ batfet_is_capability_gated_test() ->
                 ?assertEqual(
                     {error, {unsupported, batfet}},
                     apowers:configure_batfet(Pmic, #{power_off_on_battery_enabled => true})
+                )
+            end)
+        end,
+        [{axp192, 16#34, axp192()}, {axp202, 16#35, axp202()}]
+    ).
+
+axp2101_watchdog_test() ->
+    with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
+        ?assertEqual(
+            {ok, #{
+                enabled => false,
+                timeout_seconds => 64,
+                action => interrupt_only,
+                raw => #{enable => 16#02, control => 16#06}
+            }},
+            apowers:watchdog(Pmic)
+        ),
+        ?assertEqual(
+            ok,
+            apowers:configure_watchdog(Pmic, #{
+                enabled => true,
+                timeout_seconds => 8,
+                action => interrupt_and_system_reset
+            })
+        ),
+        ?assertEqual(16#03, apowers_test_transport:register(Table, 16#34, 16#18)),
+        ?assertEqual(16#13, apowers_test_transport:register(Table, 16#34, 16#19)),
+        ?assertEqual(ok, apowers:feed_watchdog(Pmic)),
+        ?assertEqual(16#13, apowers_test_transport:register(Table, 16#34, 16#19)),
+
+        WritesBeforeInvalid = writes(apowers_test_transport:operations(Table)),
+        ?assertMatch(
+            {error, {invalid_value, timeout_seconds, 3, _}},
+            apowers:configure_watchdog(Pmic, #{timeout_seconds => 3})
+        ),
+        ?assertEqual(WritesBeforeInvalid, writes(apowers_test_transport:operations(Table))),
+
+        ?assertEqual(ok, apowers:configure_watchdog(Pmic, #{enabled => false})),
+        ?assertEqual({error, watchdog_disabled}, apowers:feed_watchdog(Pmic)),
+        ok = apowers_test_transport:fail_next_writes(Table, 16#34, 16#18, 3),
+        assert_incomplete(
+            watchdog,
+            [settings],
+            {enabled, true},
+            apowers:configure_watchdog(Pmic, #{
+                enabled => true,
+                timeout_seconds => 128,
+                action => interrupt_reset_and_power_cycle_outputs
+            })
+        )
+    end).
+
+watchdog_is_capability_gated_test() ->
+    lists:foreach(
+        fun({Model, Address, Registers}) ->
+            with_pmic(Address, Registers, Model, fun(Pmic, _Table) ->
+                ?assertEqual({error, {unsupported, watchdog}}, apowers:watchdog(Pmic)),
+                ?assertEqual(
+                    {error, {unsupported, watchdog}},
+                    apowers:configure_watchdog(Pmic, #{enabled => false})
+                ),
+                ?assertEqual(
+                    {error, {unsupported, watchdog}}, apowers:feed_watchdog(Pmic)
                 )
             end)
         end,

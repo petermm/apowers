@@ -22,6 +22,8 @@
   controls with explicit shared-pin ownership and partial-failure reporting.
 - Add AXP2101 BATFET connection-state readback and its power-off-on-battery
   policy control, correcting the previous inverted status interpretation.
+- Add AXP2101 watchdog readback, ordered timeout/action configuration, explicit
+  enable/disable, and feed support.
 
 ## 0.1.0
 

@@ -146,6 +146,7 @@ end.
 | Timer | `timer/1` | `configure_timer/2`, `clear_timer_flag/1` |
 | Backup charger | `backup_charger/1` | `configure_backup_charger/2` |
 | BATFET | `batfet/1` | `configure_batfet/2` |
+| Watchdog | `watchdog/1` | `configure_watchdog/2`, `feed_watchdog/1` |
 | GPIO | `gpio/2`, `gpio_adc/2` | `configure_gpio/3`, `set_gpio_output/3` |
 | PWM | `pwm/2` | `configure_pwm/3` |
 | Scratch buffer | `scratch_buffer/1`, `read_scratch_buffer/3` | `write_scratch_buffer/3` |
@@ -292,6 +293,28 @@ ok = apowers:configure_batfet(Pmic, #{
 Changing this option can alter whether a battery-powered board truly isolates
 its system rail after shutdown. Validate the intended behavior on the target
 hardware before relying on it for shipping or low-power operation.
+
+## AXP2101 watchdog
+
+The watchdog supports timeouts from 1 to 128 seconds and four expiry actions,
+from an interrupt alone through system reset and output power-cycling. Query
+the `watchdog` capability for the exact accepted atoms.
+
+```erlang
+ok = apowers:configure_watchdog(Pmic, #{
+    timeout_seconds => 8,
+    action => interrupt_and_system_reset,
+    enabled => true
+}),
+ok = apowers:feed_watchdog(Pmic).
+```
+
+When enabling and changing settings together, APowers writes the timeout and
+action before enabling the watchdog. Disabling is performed first. Enabling the
+watchdog does not implicitly change the PMIC interrupt mask; use
+`enable_interrupts/2` with `watchdog_expired` when an IRQ pin signal is needed.
+Reset and output-power-cycle actions can interrupt the running system, so test
+the recovery path on the target board before enabling them.
 
 ## Charge counter
 

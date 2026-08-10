@@ -31,6 +31,9 @@
 - Add AXP2101 charger thermal-regulation and VSYS-DPM configuration.
 - Add AXP2101 DCDC work modes, DVM ramp enable and step selection, global output
   discharge, and over/under-voltage shutdown policy.
+- Add an AtomVM/Elixir AXP192 T-Beam dashboard example with Wi-Fi, JSON
+  telemetry, charger controls, charge-until automation, and charge-counter
+  controls.
 
 ## 0.1.0
 

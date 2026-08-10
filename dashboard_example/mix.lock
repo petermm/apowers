@@ -1,0 +1,5 @@
+%{
+  "atomvm_lib": {:git, "https://github.com/harmon25/atomvm_lib.git", "5e92d61028c2c43deb132996fd0c7b63114e6178", [branch: "httpd_fix"]},
+  "exatomvm": {:git, "https://github.com/petermm/ExAtomVM.git", "bd9dbf1eb2396f6bd2ee17fd3cce9f6290ad5f19", [branch: "add-modules-to-warning"]},
+  "uf2tool": {:hex, :uf2tool, "1.1.0", "7091931234ca5a256b66ea691983867d51229798622d083f85c1ad779798a734", [:rebar3], [], "hexpm", "1a7e5ca7ef3d19c7a0b0acf3db804b3188e0980884acffa13fd57d733507b73d"},
+}

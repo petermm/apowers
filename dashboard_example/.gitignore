@@ -1,0 +1,6 @@
+/_build/
+/deps/
+/*.avm
+/deps.avm
+/priv.avm
+/erl_crash.dump

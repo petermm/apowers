@@ -23,6 +23,10 @@ appear bricked until power is removed.
 The prioritized implementation and validation work is tracked in
 [`TODO.md`](TODO.md).
 
+The complete AtomVM T-Beam telemetry and control UI lives in
+[`dashboard_example`](dashboard_example). It includes an Elixir entrypoint,
+Wi-Fi setup, JSON API, and an HTMX dashboard served directly from the board.
+
 ## Supported devices
 
 | Model | Default I2C address | Highlights |

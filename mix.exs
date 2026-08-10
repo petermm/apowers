@@ -54,6 +54,7 @@ defmodule APowers.MixProject do
       files: [
         "src",
         "backends",
+        "dashboard_example",
         "CHANGELOG.md",
         "LICENSE",
         "README.md",

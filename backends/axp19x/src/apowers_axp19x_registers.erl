@@ -29,6 +29,7 @@
     interrupt_status/1,
     set_interrupts_enabled/3,
     clear_interrupts/1,
+    sleep/1,
     shutdown/1
 ]).
 
@@ -1126,6 +1127,9 @@ read_register_list(Bus, [Register | Rest], Values) ->
         {ok, Value} -> read_register_list(Bus, Rest, [{Register, Value} | Values]);
         Error -> Error
     end.
+
+sleep(Bus) ->
+    update_register(Bus, ?POWER_DOWN_VOLTAGE, 16#08, 16#08).
 
 shutdown(Bus) ->
     update_register(Bus, ?POWER_OFF_CONTROL, 16#80, 16#80).

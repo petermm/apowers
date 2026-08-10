@@ -6,6 +6,9 @@
 
 -export([model/0, default_address/0, chip_id/0, capabilities/0, probe/1, init/1, handle_request/3]).
 
+-define(GPIO0_CONTROL, 16#90).
+-define(GPIO0_VOLTAGE, 16#91).
+
 model() -> axp192.
 default_address() -> 16#34.
 chip_id() -> 16#03.
@@ -41,6 +44,7 @@ capabilities() ->
             output_protection,
             over_temperature_shutdown,
             shutdown,
+            sleep,
             vbus_limits
         ]
     }.
@@ -58,9 +62,17 @@ handle_request(probe, Bus, State) ->
 handle_request(status, Bus, State) ->
     result(apowers_axp19x_registers:status(Bus), State);
 handle_request(rails, Bus, State) ->
-    result(apowers_axp19x_registers:outputs(Bus), State);
+    result(rails(Bus), State);
 handle_request({rail, Rail}, Bus, State) ->
-    result(apowers_axp19x_registers:output(Bus, Rail), State);
+    case rails(Bus) of
+        {ok, Rails} ->
+            case maps:find(Rail, Rails) of
+                {ok, Value} -> {{ok, Value}, State};
+                error -> {{error, {unsupported_rail, Rail}}, State}
+            end;
+        Error ->
+            {Error, State}
+    end;
 handle_request({configure_rails, Config}, Bus, State) ->
     result(configure_rails(Bus, Config), State);
 handle_request(charger, Bus, State) ->
@@ -105,10 +117,29 @@ handle_request(clear_interrupts, Bus, State) ->
     result(apowers_axp19x_registers:clear_interrupts(Bus), State);
 handle_request(shutdown, Bus, State) ->
     result(apowers_axp19x_registers:shutdown(Bus), State);
-handle_request(sleep, _Bus, State) ->
-    {{error, {unsupported, sleep}}, State};
+handle_request(sleep, Bus, State) ->
+    result(apowers_axp19x_registers:sleep(Bus), State);
 handle_request(Request, _Bus, State) ->
     {{error, {unsupported_request, Request}}, State}.
+
+rails(Bus) ->
+    case apowers_axp19x_registers:outputs(Bus) of
+        {ok, Outputs} ->
+            case apowers_bus:read_registers(Bus, ?GPIO0_CONTROL, 2) of
+                {ok, <<Control:8, Voltage:8>>} ->
+                    {ok, Outputs#{ldoio => ldoio_value(Control, Voltage)}};
+                Error ->
+                    Error
+            end;
+        Error ->
+            Error
+    end.
+
+ldoio_value(Control, Voltage) ->
+    #{
+        enabled => (Control band 16#07) =:= 16#02,
+        voltage_mv => 1800 + ((Voltage bsr 4) band 16#0F) * 100
+    }.
 
 configure_rails(Bus, Config) ->
     case apowers_rail:plan(Config, rail_capabilities()) of
@@ -118,8 +149,24 @@ configure_rails(Bus, Config) ->
 
 apply_rail_actions(_Bus, []) ->
     ok;
+apply_rail_actions(Bus, [{enabled, ldoio, true} | Rest]) ->
+    case apowers_bus:update_register(Bus, ?GPIO0_CONTROL, 16#07, 16#02) of
+        ok -> apply_rail_actions(Bus, Rest);
+        Error -> Error
+    end;
+apply_rail_actions(Bus, [{enabled, ldoio, false} | Rest]) ->
+    case apowers_bus:update_register(Bus, ?GPIO0_CONTROL, 16#07, 0) of
+        ok -> apply_rail_actions(Bus, Rest);
+        Error -> Error
+    end;
 apply_rail_actions(Bus, [{enabled, Rail, Enabled} | Rest]) ->
     case apowers_axp19x_registers:set_output_enabled(Bus, Rail, Enabled) of
+        ok -> apply_rail_actions(Bus, Rest);
+        Error -> Error
+    end;
+apply_rail_actions(Bus, [{voltage_mv, ldoio, Millivolts} | Rest]) ->
+    Bits = ((Millivolts - 1800) div 100) bsl 4,
+    case apowers_bus:update_register(Bus, ?GPIO0_VOLTAGE, 16#F0, Bits) of
         ok -> apply_rail_actions(Bus, Rest);
         Error -> Error
     end;
@@ -136,6 +183,7 @@ rail_capabilities() ->
         dcdc3 => rail([{700, 3500, 25}]),
         ldo2 => rail([{1800, 3300, 100}]),
         ldo3 => rail([{1800, 3300, 100}]),
+        ldoio => rail([{1800, 3300, 100}]),
         exten => #{configurable => true}
     }.
 

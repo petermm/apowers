@@ -27,9 +27,12 @@ The prioritized implementation and validation work is tracked in
 
 | Model | Default I2C address | Highlights |
 | --- | ---: | --- |
-| AXP192 | `0x34` | Coulomb counter, three DCDC rails, T-Beam helper |
+| AXP192 | `0x34` | Coulomb counter, three DCDC rails, LDOIO, T-Beam helper |
 | AXP202 | `0x35` | Coulomb counter, LDO4/LDOIO, 900 mA VBUS limit |
 | AXP2101 | `0x34` | Hardware battery percentage, 14 rails, sleep mode |
+
+All three supported devices expose sleep through the unified API. Verify sleep
+and wake behavior on the exact target board before relying on it in a product.
 
 Hardware differences are intentionally visible. Unsupported operations return
 an error such as `{error, {unsupported, coulomb_counter}}`; APowers never

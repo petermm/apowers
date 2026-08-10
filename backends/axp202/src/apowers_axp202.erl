@@ -54,6 +54,7 @@ capabilities() ->
             output_protection,
             over_temperature_shutdown,
             shutdown,
+            sleep,
             vbus_limits
         ]
     }.
@@ -134,8 +135,8 @@ handle_request(clear_interrupts, Bus, State) ->
     result(clear_interrupts(Bus), State);
 handle_request(shutdown, Bus, State) ->
     result(apowers_axp19x_registers:shutdown(Bus), State);
-handle_request(sleep, _Bus, State) ->
-    {{error, {unsupported, sleep}}, State};
+handle_request(sleep, Bus, State) ->
+    result(apowers_axp19x_registers:sleep(Bus), State);
 handle_request(Request, _Bus, State) ->
     {{error, {unsupported_request, Request}}, State}.
 

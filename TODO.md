@@ -10,9 +10,9 @@ register-level tests cover it, and the public documentation describes it.
 - [x] Make AXP202 LDO3 `ldo` and `passthrough` modes explicitly configurable.
 - [x] Stop advertising the undocumented AXP2101 general-purpose ADC path as a
   supported channel.
-- [ ] Add the AXP192 LDOIO rail, including readback, voltage validation, and
+- [x] Add the AXP192 LDOIO rail, including readback, voltage validation, and
   enable/disable control.
-- [ ] Add sleep control for AXP192 and AXP202.
+- [x] Add sleep control for AXP192 and AXP202.
 - [ ] Expose the AXP192/AXP202 TS-pin ADC result with raw and converted units.
 - [ ] Define and test partial-write error reporting for multi-register rail,
   charger, ADC, and power-policy updates.

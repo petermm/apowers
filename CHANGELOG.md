@@ -5,6 +5,8 @@
 - Add explicit AXP202 LDO3 regulated and VBUS pass-through modes.
 - Stop advertising the undocumented AXP2101 general-purpose ADC path as a
   supported channel.
+- Add AXP192 LDOIO readback, voltage, and enable controls.
+- Add sleep control for AXP192 and AXP202.
 
 ## 0.1.0
 

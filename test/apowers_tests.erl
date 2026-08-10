@@ -26,6 +26,8 @@ axp192() ->
         16#82 => 16#83,
         16#83 => 16#80,
         16#84 => 16#32,
+        16#90 => 16#02,
+        16#91 => 16#F0,
         16#B8 => 0
     }.
 
@@ -226,6 +228,22 @@ axp192_tbeam_profile_test() ->
         ?assertEqual({ok, [dcdc1, dcdc3]}, apowers:protected_rails(Pmic))
     end).
 
+axp192_ldoio_and_sleep_test() ->
+    with_pmic(16#34, axp192(), axp192, fun(Pmic, Table) ->
+        {ok, #{rails := RailCapabilities, features := Features}} = apowers:capabilities(Pmic),
+        ?assert(maps:is_key(ldoio, RailCapabilities)),
+        ?assert(lists:member(sleep, Features)),
+        ?assertEqual(
+            ok,
+            apowers:configure_rails(Pmic, #{ldoio => #{enabled => true, voltage_mv => 3000}})
+        ),
+        ?assertEqual(16#02, apowers_test_transport:register(Table, 16#34, 16#90) band 16#07),
+        ?assertEqual(16#C0, apowers_test_transport:register(Table, 16#34, 16#91) band 16#F0),
+        ?assertEqual({ok, #{enabled => true, voltage_mv => 3000}}, apowers:rail(Pmic, ldoio)),
+        ?assertEqual(ok, apowers:sleep(Pmic)),
+        ?assertEqual(16#08, apowers_test_transport:register(Table, 16#34, 16#31) band 16#08)
+    end).
+
 axp202_vbus_encoding_test() ->
     with_pmic(16#35, axp202(), axp202, fun(Pmic, Table) ->
         ?assertMatch(
@@ -289,6 +307,14 @@ axp202_ldo3_modes_test() ->
         ?assertMatch(
             {ok, #{enabled := true, mode := ldo, voltage_mv := 3300}}, apowers:rail(Pmic, ldo3)
         )
+    end).
+
+axp202_sleep_test() ->
+    with_pmic(16#35, axp202(), axp202, fun(Pmic, Table) ->
+        {ok, #{features := Features}} = apowers:capabilities(Pmic),
+        ?assert(lists:member(sleep, Features)),
+        ?assertEqual(ok, apowers:sleep(Pmic)),
+        ?assertEqual(16#08, apowers_test_transport:register(Table, 16#35, 16#31) band 16#08)
     end).
 
 axp2101_rails_test() ->

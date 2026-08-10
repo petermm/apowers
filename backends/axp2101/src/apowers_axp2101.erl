@@ -71,9 +71,12 @@ capabilities() ->
             output_protection,
             over_temperature_shutdown,
             power_key,
+            reset,
             shutdown,
             sleep,
+            disable_sleep,
             vbus_limits,
+            wakeup,
             watchdog
         ]
     }.
@@ -176,6 +179,12 @@ handle_request({set_interrupts_enabled, Events, Enabled}, Bus, State) ->
     result(set_interrupts_enabled(Bus, Events, Enabled), State);
 handle_request(clear_interrupts, Bus, State) ->
     result(clear_interrupts(Bus), State);
+handle_request(reset, Bus, State) ->
+    result(apowers_bus:update_register(Bus, ?COMMON_CONFIG, 16#02, 16#02), State);
+handle_request(wakeup, Bus, State) ->
+    result(apowers_bus:update_register(Bus, ?SLEEP_CONTROL, 16#02, 16#02), State);
+handle_request(disable_sleep, Bus, State) ->
+    result(apowers_bus:update_register(Bus, ?SLEEP_CONTROL, 16#01, 0), State);
 handle_request(sleep, Bus, State) ->
     result(apowers_bus:update_register(Bus, ?SLEEP_CONTROL, 1, 1), State);
 handle_request(shutdown, Bus, State) ->

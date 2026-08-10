@@ -64,6 +64,9 @@
     enable_interrupts/2,
     disable_interrupts/2,
     clear_interrupts/1,
+    reset/1,
+    wakeup/1,
+    disable_sleep/1,
     sleep/1,
     shutdown/1
 ]).
@@ -290,6 +293,15 @@ disable_interrupts(Device, Events) -> call(Device, {set_interrupts_enabled, Even
 -spec clear_interrupts(device()) -> ok | {error, term()}.
 clear_interrupts(Device) -> call(Device, clear_interrupts).
 
+-spec reset(device()) -> ok | {error, term()}.
+reset(Device) -> call(Device, reset).
+
+-spec wakeup(device()) -> ok | {error, term()}.
+wakeup(Device) -> call(Device, wakeup).
+
+-spec disable_sleep(device()) -> ok | {error, term()}.
+disable_sleep(Device) -> call(Device, disable_sleep).
+
 -spec sleep(device()) -> ok | {error, term()}.
 sleep(Device) -> call(Device, sleep).
 
@@ -376,6 +388,12 @@ handle_call({configure_watchdog, _Config} = Request, _From, State) ->
     dispatch_if_capable(watchdog, Request, State);
 handle_call(feed_watchdog = Request, _From, State) ->
     dispatch_if_capable(watchdog, Request, State);
+handle_call(reset = Request, _From, State) ->
+    dispatch_if_feature(reset, Request, State);
+handle_call(wakeup = Request, _From, State) ->
+    dispatch_if_feature(wakeup, Request, State);
+handle_call(disable_sleep = Request, _From, State) ->
+    dispatch_if_feature(disable_sleep, Request, State);
 handle_call({gpio, _Pin} = Request, _From, State) ->
     dispatch_if_capable(gpio, Request, State);
 handle_call({configure_gpio, _Pin, _Config} = Request, _From, State) ->
@@ -406,6 +424,13 @@ reply(Result, State) -> {reply, Result, State}.
 
 dispatch_if_capable(Feature, Request, State) ->
     case maps:is_key(Feature, maps:get(capabilities, State)) of
+        true -> dispatch(Request, State);
+        false -> reply({error, {unsupported, Feature}}, State)
+    end.
+
+dispatch_if_feature(Feature, Request, State) ->
+    Features = maps:get(features, maps:get(capabilities, State), []),
+    case lists:member(Feature, Features) of
         true -> dispatch(Request, State);
         false -> reply({error, {unsupported, Feature}}, State)
     end.

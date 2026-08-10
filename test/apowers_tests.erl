@@ -950,6 +950,47 @@ watchdog_is_capability_gated_test() ->
         [{axp192, 16#34, axp192()}, {axp202, 16#35, axp202()}]
     ).
 
+axp2101_power_state_actions_test() ->
+    with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
+        ?assertEqual({ok, true}, apowers:capability(Pmic, reset)),
+        ?assertEqual({ok, true}, apowers:capability(Pmic, wakeup)),
+        ?assertEqual({ok, true}, apowers:capability(Pmic, disable_sleep)),
+
+        ok = apowers_test_transport:put_register(Table, 16#34, 16#26, 16#01),
+        ?assertEqual(ok, apowers:disable_sleep(Pmic)),
+        ?assertEqual(0, apowers_test_transport:register(Table, 16#34, 16#26) band 1),
+        ?assertEqual(ok, apowers:wakeup(Pmic)),
+        ?assertEqual(16#02, apowers_test_transport:register(Table, 16#34, 16#26) band 2),
+
+        ?assertEqual(ok, apowers:reset(Pmic)),
+        ?assertEqual(0, apowers_test_transport:register(Table, 16#34, 16#10) band 2),
+        ?assert(
+            lists:member(
+                {write, 16#34, 16#10, 16#02}, apowers_test_transport:operations(Table)
+            )
+        ),
+
+        ok = apowers_test_transport:put_register(Table, 16#34, 16#01, 16#10),
+        ?assertMatch(
+            {ok, #{battery_current_direction := idle, power_on := true}},
+            apowers:status(Pmic)
+        )
+    end).
+
+axp2101_power_state_actions_are_capability_gated_test() ->
+    lists:foreach(
+        fun({Model, Address, Registers}) ->
+            with_pmic(Address, Registers, Model, fun(Pmic, _Table) ->
+                ?assertEqual({error, {unsupported, reset}}, apowers:reset(Pmic)),
+                ?assertEqual({error, {unsupported, wakeup}}, apowers:wakeup(Pmic)),
+                ?assertEqual(
+                    {error, {unsupported, disable_sleep}}, apowers:disable_sleep(Pmic)
+                )
+            end)
+        end,
+        [{axp192, 16#34, axp192()}, {axp202, 16#35, axp202()}]
+    ).
+
 axp2101_rails_test() ->
     with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
         {ok, #{rails := Capabilities}} = apowers:capabilities(Pmic),

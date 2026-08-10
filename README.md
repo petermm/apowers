@@ -140,7 +140,7 @@ end.
 | Charger | `charger/1` | `configure_charger/2` |
 | VBUS input | `vbus/1` | `configure_vbus/2` |
 | ADC | `adc/1`, `measurements/1`, `measurement/2` | `configure_adc/2` |
-| Power policy | `power_config/1` | `configure_power/2`, `sleep/1`, `shutdown/1` |
+| Power policy | `power_config/1` | `configure_power/2`, `sleep/1`, `shutdown/1`, `reset/1`, `wakeup/1`, `disable_sleep/1` |
 | Power key | `power_key_policy/1` | `configure_power_key/2` |
 | Charging LED | `charging_led/1` | `configure_charging_led/2` |
 | Timer | `timer/1` | `configure_timer/2`, `clear_timer_flag/1` |
@@ -315,6 +315,14 @@ watchdog does not implicitly change the PMIC interrupt mask; use
 `enable_interrupts/2` with `watchdog_expired` when an IRQ pin signal is needed.
 Reset and output-power-cycle actions can interrupt the running system, so test
 the recovery path on the target board before enabling them.
+
+AXP2101 additionally supports `reset/1`, software `wakeup/1`, and
+`disable_sleep/1`. Its standby indication is exposed through
+`status/1` as `battery_current_direction => idle`; it is a read-only hardware
+state, not a command. `reset/1` power-cycles the PMIC system and related
+registers, so a successful transport write may terminate the calling runtime
+before it receives a reply. Treat reset, sleep, wake-up, and shutdown as
+hardware-validated integration paths rather than ordinary configuration calls.
 
 ## Charge counter
 

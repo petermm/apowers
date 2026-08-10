@@ -24,6 +24,8 @@
   policy control, correcting the previous inverted status interpretation.
 - Add AXP2101 watchdog readback, ordered timeout/action configuration, explicit
   enable/disable, and feed support.
+- Add AXP2101 reset, wake-up, sleep-disable, and explicit standby-state
+  documentation.
 
 ## 0.1.0
 

@@ -18,6 +18,7 @@ axp192() ->
         16#32 => 16#46,
         16#33 => 16#C8,
         16#34 => 16#41,
+        16#35 => 16#22,
         16#36 => 16#9A,
         16#40 => 0,
         16#41 => 0,
@@ -29,6 +30,7 @@ axp192() ->
         16#82 => 16#83,
         16#83 => 16#80,
         16#84 => 16#32,
+        16#8A => 16#85,
         16#90 => 16#02,
         16#91 => 16#F0,
         16#B8 => 0
@@ -49,6 +51,7 @@ axp202() ->
         16#32 => 16#46,
         16#33 => 16#C8,
         16#34 => 16#41,
+        16#35 => 16#22,
         16#36 => 16#9A,
         16#40 => 0,
         16#41 => 0,
@@ -60,6 +63,7 @@ axp202() ->
         16#82 => 16#83,
         16#83 => 16#80,
         16#84 => 16#32,
+        16#8A => 16#85,
         16#90 => 16#02,
         16#91 => 16#F0,
         16#B8 => 0
@@ -445,6 +449,64 @@ axp19x_charging_led_test() ->
         [{16#34, axp192(), axp192}, {16#35, axp202(), axp202}]
     ).
 
+axp19x_timer_test() ->
+    lists:foreach(
+        fun({Address, Registers, Model}) ->
+            with_pmic(Address, Registers, Model, fun(Pmic, Table) ->
+                ?assertMatch(
+                    {ok, #{enabled := true, expired := true, timeout_minutes := 5}},
+                    apowers:timer(Pmic)
+                ),
+                ?assertEqual(ok, apowers:clear_timer_flag(Pmic)),
+                ?assertEqual(5, apowers_test_transport:register(Table, Address, 16#8A)),
+                ?assertEqual(ok, apowers:configure_timer(Pmic, #{timeout_minutes => 10})),
+                ?assertMatch(
+                    {ok, #{enabled := true, expired := false, timeout_minutes := 10}},
+                    apowers:timer(Pmic)
+                ),
+                ?assertEqual(
+                    ok, apowers:configure_timer(Pmic, #{timeout_minutes => disabled})
+                ),
+                ?assertMatch(
+                    {ok, #{enabled := false, timeout_minutes := disabled}}, apowers:timer(Pmic)
+                ),
+                ?assertEqual(
+                    {error, {invalid_timer_timeout_minutes, 0}},
+                    apowers:configure_timer(Pmic, #{timeout_minutes => 0})
+                )
+            end)
+        end,
+        [{16#34, axp192(), axp192}, {16#35, axp202(), axp202}]
+    ).
+
+axp19x_backup_charger_test() ->
+    lists:foreach(
+        fun({Address, Registers, Model}) ->
+            with_pmic(Address, Registers, Model, fun(Pmic, Table) ->
+                ?assertMatch(
+                    {ok, #{enabled := false, target_mv := 3000, current_ua := 200}},
+                    apowers:backup_charger(Pmic)
+                ),
+                ?assertEqual(
+                    ok,
+                    apowers:configure_backup_charger(Pmic, #{
+                        enabled => true, target_mv => 3100, current_ua => 400
+                    })
+                ),
+                ?assertEqual(16#83, apowers_test_transport:register(Table, Address, 16#35)),
+                ?assertMatch(
+                    {ok, #{enabled := true, target_mv := 3100, current_ua := 400}},
+                    apowers:backup_charger(Pmic)
+                ),
+                ?assertMatch(
+                    {error, {invalid_option, target_mv, 3200, _}},
+                    apowers:configure_backup_charger(Pmic, #{target_mv => 3200})
+                )
+            end)
+        end,
+        [{16#34, axp192(), axp192}, {16#35, axp202(), axp202}]
+    ).
+
 axp2101_rails_test() ->
     with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
         {ok, #{rails := Capabilities}} = apowers:capabilities(Pmic),
@@ -611,6 +673,18 @@ axp2101_charging_led_test() ->
             apowers:configure_charging_led(Pmic, #{mode => pulse})
         ),
         ?assertEqual(WritesBeforeInvalid, writes(apowers_test_transport:operations(Table)))
+    end).
+
+axp2101_axp19x_only_controls_are_unsupported_test() ->
+    with_pmic(16#34, axp2101(), axp2101, fun(Pmic, _Table) ->
+        ?assertEqual({error, {unsupported, timer}}, apowers:timer(Pmic)),
+        ?assertEqual(
+            {error, {unsupported, timer}},
+            apowers:configure_timer(Pmic, #{timeout_minutes => 10})
+        ),
+        ?assertEqual(
+            {error, {unsupported, backup_charger}}, apowers:backup_charger(Pmic)
+        )
     end).
 
 unknown_chip_is_non_destructive_test() ->

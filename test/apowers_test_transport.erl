@@ -121,6 +121,8 @@ apply_write(Registers, 16#B8, Value) ->
                 )
         end,
     maps:put(16#B8, Value band 16#80, Cleared);
+apply_write(Registers, 16#8A, Value) ->
+    maps:put(16#8A, Value band 16#7F, Registers);
 apply_write(Registers, Register, Value) ->
     ChipId = maps:get(16#03, Registers, undefined),
     WriteOneToClear =

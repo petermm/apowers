@@ -25,6 +25,11 @@
     configure_power_key/2,
     charging_led/1,
     configure_charging_led/2,
+    timer/1,
+    configure_timer/2,
+    clear_timer_flag/1,
+    backup_charger/1,
+    configure_backup_charger/2,
     initial_coulomb_state/1,
     coulomb_counter/1,
     set_coulomb_counter_state/2,
@@ -52,6 +57,7 @@
 -define(POWER_OFF_CONTROL, 16#32).
 -define(CHARGE_CONTROL1, 16#33).
 -define(CHARGE_CONTROL2, 16#34).
+-define(BACKUP_CHARGER_CONTROL, 16#35).
 -define(POWER_KEY_CONTROL, 16#36).
 -define(IRQ_ENABLE1, 16#40).
 -define(IRQ_ENABLE2, 16#41).
@@ -70,6 +76,7 @@
 -define(ADC_ENABLE2, 16#83).
 -define(ADC_RATE, 16#84).
 -define(OVER_TEMPERATURE_CONTROL, 16#8F).
+-define(TIMER_CONTROL, 16#8A).
 -define(COULOMB_CHARGE_DATA, 16#B0).
 -define(COULOMB_CONTROL, 16#B8).
 
@@ -1041,6 +1048,117 @@ charging_led_register(Old, Mode) ->
     (Old band 16#C7) bor 16#08 bor ModeBits.
 
 charging_led_modes() -> [charger, off, blink_1hz, blink_4hz, on].
+
+timer(Bus) ->
+    case read_register(Bus, ?TIMER_CONTROL) of
+        {ok, Register} ->
+            Minutes = Register band 16#7F,
+            {ok, #{
+                enabled => Minutes =/= 0,
+                expired => bit(Register, 16#80),
+                timeout_minutes => timer_minutes(Minutes),
+                raw => Register
+            }};
+        Error ->
+            Error
+    end.
+
+configure_timer(Bus, Config) when is_map(Config) ->
+    case unknown_keys(Config, [timeout_minutes]) of
+        [] ->
+            case maps:find(timeout_minutes, Config) of
+                error ->
+                    ok;
+                {ok, Value} ->
+                    case validate_timer_minutes(Value) of
+                        ok -> write_register(Bus, ?TIMER_CONTROL, 16#80 bor timer_bits(Value));
+                        Error -> Error
+                    end
+            end;
+        Unknown ->
+            {error, {unknown_timer_options, Unknown}}
+    end;
+configure_timer(_Bus, Config) ->
+    {error, {invalid_timer_configuration, Config}}.
+
+clear_timer_flag(Bus) ->
+    case read_register(Bus, ?TIMER_CONTROL) of
+        {ok, Register} -> write_register(Bus, ?TIMER_CONTROL, 16#80 bor (Register band 16#7F));
+        Error -> Error
+    end.
+
+timer_minutes(0) -> disabled;
+timer_minutes(Minutes) -> Minutes.
+
+timer_bits(disabled) -> 0;
+timer_bits(Minutes) -> Minutes.
+
+validate_timer_minutes(disabled) -> ok;
+validate_timer_minutes(Minutes) when is_integer(Minutes), Minutes >= 1, Minutes =< 127 -> ok;
+validate_timer_minutes(Minutes) -> {error, {invalid_timer_timeout_minutes, Minutes}}.
+
+backup_charger(Bus) ->
+    case read_register(Bus, ?BACKUP_CHARGER_CONTROL) of
+        {ok, Register} ->
+            {ok, #{
+                enabled => bit(Register, 16#80),
+                target_mv => backup_target_mv(Register),
+                current_ua => backup_current_ua(Register),
+                raw => Register
+            }};
+        Error ->
+            Error
+    end.
+
+configure_backup_charger(Bus, Config) when is_map(Config) ->
+    Allowed = [enabled, target_mv, current_ua],
+    case unknown_keys(Config, Allowed) of
+        [] ->
+            case
+                first_error([
+                    validate_optional_boolean(Config, enabled),
+                    validate_member(Config, target_mv, backup_target_values()),
+                    validate_member(Config, current_ua, backup_current_values())
+                ])
+            of
+                ok ->
+                    case read_register(Bus, ?BACKUP_CHARGER_CONTROL) of
+                        {ok, Old} ->
+                            write_if_changed(
+                                Bus,
+                                ?BACKUP_CHARGER_CONTROL,
+                                Old,
+                                backup_charger_register(Old, Config)
+                            );
+                        Error ->
+                            Error
+                    end;
+                Error ->
+                    Error
+            end;
+        Unknown ->
+            {error, {unknown_backup_charger_options, Unknown}}
+    end;
+configure_backup_charger(_Bus, Config) ->
+    {error, {invalid_backup_charger_configuration, Config}}.
+
+backup_charger_register(Old, Config) ->
+    Enabled = enabled_bits(maps:get(enabled, Config, bit(Old, 16#80)), 16#80),
+    Target = backup_target_bits(maps:get(target_mv, Config, backup_target_mv(Old))),
+    Current = backup_current_bits(maps:get(current_ua, Config, backup_current_ua(Old))),
+    (Old band 16#1C) bor Enabled bor Target bor Current.
+
+backup_target_mv(Register) -> element(((Register band 16#60) bsr 5) + 1, {3100, 3000, 3600, 2500}).
+backup_current_ua(Register) -> element((Register band 16#03) + 1, {50, 100, 200, 400}).
+
+backup_target_bits(3100) -> 0;
+backup_target_bits(3000) -> 16#20;
+backup_target_bits(3600) -> 16#40;
+backup_target_bits(2500) -> 16#60.
+backup_current_bits(Microamps) -> value_index(Microamps, backup_current_values()).
+
+backup_target_values() -> [2500, 3000, 3100, 3600].
+backup_current_values() -> [50, 100, 200, 400].
 
 value_index(Value, Values) -> value_index(Value, Values, 0).
 value_index(Value, [Value | _Rest], Index) -> Index;

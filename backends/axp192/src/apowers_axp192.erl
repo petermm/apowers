@@ -34,6 +34,8 @@ capabilities() ->
         },
         power_key => power_key_capabilities(),
         charging_led => #{modes => charging_led_modes()},
+        timer => timer_capabilities(),
+        backup_charger => backup_charger_capabilities(),
         adc => #{sample_rate_hz => [25, 50, 100, 200], channels => adc_channels()},
         measurements => [
             acin, vbus, battery_voltage, battery_current, system_voltage, ts, temperature
@@ -44,6 +46,7 @@ capabilities() ->
             battery_detection,
             charger,
             charging_led,
+            backup_charger,
             coulomb_counter,
             interrupts,
             output_protection,
@@ -51,6 +54,7 @@ capabilities() ->
             power_key,
             shutdown,
             sleep,
+            timer,
             vbus_limits
         ]
     }.
@@ -109,6 +113,16 @@ handle_request(charging_led, Bus, State) ->
     result(apowers_axp19x_registers:charging_led(Bus), State);
 handle_request({configure_charging_led, Config}, Bus, State) ->
     result(apowers_axp19x_registers:configure_charging_led(Bus, Config), State);
+handle_request(timer, Bus, State) ->
+    result(apowers_axp19x_registers:timer(Bus), State);
+handle_request({configure_timer, Config}, Bus, State) ->
+    result(apowers_axp19x_registers:configure_timer(Bus, Config), State);
+handle_request(clear_timer_flag, Bus, State) ->
+    result(apowers_axp19x_registers:clear_timer_flag(Bus), State);
+handle_request(backup_charger, Bus, State) ->
+    result(apowers_axp19x_registers:backup_charger(Bus), State);
+handle_request({configure_backup_charger, Config}, Bus, State) ->
+    result(apowers_axp19x_registers:configure_backup_charger(Bus, Config), State);
 handle_request(coulomb_counter, Bus, State) ->
     case apowers_axp19x_registers:coulomb_counter(Bus) of
         {ok, Counter} -> {{ok, Counter#{state => maps:get(coulomb_state, State)}}, State};
@@ -201,6 +215,10 @@ power_key_capabilities() ->
     }.
 
 charging_led_modes() -> [charger, off, blink_1hz, blink_4hz, on].
+
+timer_capabilities() -> #{timeout_minutes => #{ranges => [{1, 127, 1}]}}.
+backup_charger_capabilities() ->
+    #{target_mv => [2500, 3000, 3100, 3600], current_ua => [50, 100, 200, 400]}.
 
 adc_channels() ->
     [

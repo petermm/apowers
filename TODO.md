@@ -34,8 +34,8 @@ complete from an in-memory register test alone.
 - [x] Add a capability-driven power-key policy API for press timing and
   long-press behavior.
 - [x] Add charging-LED mode control.
-- [ ] Add the AXP192/AXP202 timer and timer-flag controls.
-- [ ] Add the AXP192/AXP202 backup-battery charger.
+- [x] Add the AXP192/AXP202 timer and timer-flag controls.
+- [x] Add the AXP192/AXP202 backup-battery charger.
 - [ ] Add DCDC PWM/automatic work modes and supported VRC/DVM controls.
 - [ ] Add AXP192/AXP202 scratch data-buffer access with strict size bounds.
 - [ ] Add AXP192 GPIO input, output, ADC, and PWM support. GPIO ADC readings

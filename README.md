@@ -143,6 +143,8 @@ end.
 | Power policy | `power_config/1` | `configure_power/2`, `sleep/1`, `shutdown/1` |
 | Power key | `power_key_policy/1` | `configure_power_key/2` |
 | Charging LED | `charging_led/1` | `configure_charging_led/2` |
+| Timer | `timer/1` | `configure_timer/2`, `clear_timer_flag/1` |
+| Backup charger | `backup_charger/1` | `configure_backup_charger/2` |
 | Charge counter | `coulomb_counter/1` | `set_coulomb_counter_state/2`, `clear_coulomb_counter/1` |
 | Interrupts | `interrupt_status/1` | `enable_interrupts/2`, `disable_interrupts/2`, `clear_interrupts/1` |
 
@@ -197,6 +199,15 @@ option.
 The charging LED uses the common modes `charger`, `off`, `blink_1hz`,
 `blink_4hz`, and `on`. In `charger` mode the PMIC controls the indicator from
 its charging state; the remaining modes are manual overrides.
+
+AXP192 and AXP202 expose a one-minute-resolution timer from 1 to 127 minutes.
+Use `timeout_minutes => disabled` to stop it; the latched timeout indication is
+reported separately as `expired` and cleared with `clear_timer_flag/1`.
+
+Their backup-battery charger supports 2.5, 3.0, 3.1, and 3.6 V targets and
+50, 100, 200, or 400 microamps. Enable it only for a rechargeable backup cell
+whose chemistry is rated for the configured voltage and current; never charge
+a primary coin cell.
 
 ## Charge counter
 

@@ -37,6 +37,11 @@
     configure_power_key/2,
     charging_led/1,
     configure_charging_led/2,
+    timer/1,
+    configure_timer/2,
+    clear_timer_flag/1,
+    backup_charger/1,
+    configure_backup_charger/2,
     coulomb_counter/1,
     set_coulomb_counter_state/2,
     clear_coulomb_counter/1,
@@ -181,6 +186,21 @@ charging_led(Device) -> call(Device, charging_led).
 
 -spec configure_charging_led(device(), map()) -> ok | {error, term()}.
 configure_charging_led(Device, Config) -> call(Device, {configure_charging_led, Config}).
+
+-spec timer(device()) -> {ok, map()} | {error, term()}.
+timer(Device) -> call(Device, timer).
+
+-spec configure_timer(device(), map()) -> ok | {error, term()}.
+configure_timer(Device, Config) -> call(Device, {configure_timer, Config}).
+
+-spec clear_timer_flag(device()) -> ok | {error, term()}.
+clear_timer_flag(Device) -> call(Device, clear_timer_flag).
+
+-spec backup_charger(device()) -> {ok, map()} | {error, term()}.
+backup_charger(Device) -> call(Device, backup_charger).
+
+-spec configure_backup_charger(device(), map()) -> ok | {error, term()}.
+configure_backup_charger(Device, Config) -> call(Device, {configure_backup_charger, Config}).
 
 -spec coulomb_counter(device()) -> {ok, map()} | {error, term()}.
 coulomb_counter(Device) -> call(Device, coulomb_counter).

@@ -130,6 +130,16 @@ handle_request(charging_led, Bus, State) ->
     result(charging_led(Bus), State);
 handle_request({configure_charging_led, Config}, Bus, State) ->
     result(configure_charging_led(Bus, Config), State);
+handle_request(timer, _Bus, State) ->
+    {{error, {unsupported, timer}}, State};
+handle_request({configure_timer, _Config}, _Bus, State) ->
+    {{error, {unsupported, timer}}, State};
+handle_request(clear_timer_flag, _Bus, State) ->
+    {{error, {unsupported, timer}}, State};
+handle_request(backup_charger, _Bus, State) ->
+    {{error, {unsupported, backup_charger}}, State};
+handle_request({configure_backup_charger, _Config}, _Bus, State) ->
+    {{error, {unsupported, backup_charger}}, State};
 handle_request(coulomb_counter, _Bus, State) ->
     {{error, {unsupported, coulomb_counter}}, State};
 handle_request({set_coulomb_counter_state, _CounterState}, _Bus, State) ->

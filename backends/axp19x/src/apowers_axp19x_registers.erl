@@ -21,6 +21,8 @@
     measurement/2,
     power_config/1,
     configure_power/2,
+    power_key_policy/1,
+    configure_power_key/2,
     initial_coulomb_state/1,
     coulomb_counter/1,
     set_coulomb_counter_state/2,
@@ -48,6 +50,7 @@
 -define(POWER_OFF_CONTROL, 16#32).
 -define(CHARGE_CONTROL1, 16#33).
 -define(CHARGE_CONTROL2, 16#34).
+-define(POWER_KEY_CONTROL, 16#36).
 -define(IRQ_ENABLE1, 16#40).
 -define(IRQ_ENABLE2, 16#41).
 -define(IRQ_ENABLE3, 16#42).
@@ -919,6 +922,79 @@ power_off_register(Old, Config) ->
 temperature_control_register(Old, Config) ->
     Enabled = maps:get(over_temperature_shutdown_enabled, Config, bit(Old, 16#04)),
     (Old band (bnot 16#04)) bor enabled_bits(Enabled, 16#04).
+
+power_key_policy(Bus) ->
+    case read_register(Bus, ?POWER_KEY_CONTROL) of
+        {ok, Register} ->
+            {ok, #{
+                power_on_press_ms => power_on_press_ms(Register),
+                power_off_press_ms => power_off_press_ms(Register),
+                long_press_irq_ms => long_press_irq_ms(Register),
+                long_press_power_off_enabled => bit(Register, 16#08),
+                raw => Register
+            }};
+        Error ->
+            Error
+    end.
+
+configure_power_key(Bus, Config) when is_map(Config) ->
+    case validate_power_key_config(Config) of
+        ok ->
+            case read_register(Bus, ?POWER_KEY_CONTROL) of
+                {ok, Old} ->
+                    write_if_changed(Bus, ?POWER_KEY_CONTROL, Old, power_key_register(Old, Config));
+                Error ->
+                    Error
+            end;
+        Error ->
+            Error
+    end;
+configure_power_key(_Bus, Config) ->
+    {error, {invalid_power_key_configuration, Config}}.
+
+validate_power_key_config(Config) ->
+    Allowed = [
+        power_on_press_ms,
+        power_off_press_ms,
+        long_press_irq_ms,
+        long_press_power_off_enabled
+    ],
+    case unknown_keys(Config, Allowed) of
+        [] ->
+            first_error([
+                validate_member(Config, power_on_press_ms, power_on_press_values()),
+                validate_member(Config, power_off_press_ms, power_off_press_values()),
+                validate_member(Config, long_press_irq_ms, long_press_irq_values()),
+                validate_optional_boolean(Config, long_press_power_off_enabled)
+            ]);
+        Unknown ->
+            {error, {unknown_power_key_options, Unknown}}
+    end.
+
+power_key_register(Old, Config) ->
+    PowerOn = power_on_press_bits(maps:get(power_on_press_ms, Config, power_on_press_ms(Old))),
+    PowerOff = power_off_press_bits(maps:get(power_off_press_ms, Config, power_off_press_ms(Old))),
+    LongPress = long_press_irq_bits(maps:get(long_press_irq_ms, Config, long_press_irq_ms(Old))),
+    LongPressOff = enabled_bits(
+        maps:get(long_press_power_off_enabled, Config, bit(Old, 16#08)), 16#08
+    ),
+    (Old band 16#04) bor PowerOn bor LongPress bor LongPressOff bor PowerOff.
+
+power_on_press_values() -> [128, 512, 1000, 2000].
+power_off_press_values() -> [4000, 6000, 8000, 10000].
+long_press_irq_values() -> [1000, 1500, 2000, 2500].
+
+power_on_press_ms(Register) -> element(((Register band 16#C0) bsr 6) + 1, {128, 512, 1000, 2000}).
+power_off_press_ms(Register) -> element((Register band 16#03) + 1, {4000, 6000, 8000, 10000}).
+long_press_irq_ms(Register) -> 1000 + ((Register band 16#30) bsr 4) * 500.
+
+power_on_press_bits(Milliseconds) -> value_index(Milliseconds, power_on_press_values()) bsl 6.
+power_off_press_bits(Milliseconds) -> value_index(Milliseconds, power_off_press_values()).
+long_press_irq_bits(Milliseconds) -> value_index(Milliseconds, long_press_irq_values()) bsl 4.
+
+value_index(Value, Values) -> value_index(Value, Values, 0).
+value_index(Value, [Value | _Rest], Index) -> Index;
+value_index(Value, [_Other | Rest], Index) -> value_index(Value, Rest, Index + 1).
 
 initial_coulomb_state(Bus) ->
     case read_register(Bus, ?COULOMB_CONTROL) of

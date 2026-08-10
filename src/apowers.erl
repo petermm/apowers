@@ -33,6 +33,8 @@
     measurement/2,
     power_config/1,
     configure_power/2,
+    power_key_policy/1,
+    configure_power_key/2,
     coulomb_counter/1,
     set_coulomb_counter_state/2,
     clear_coulomb_counter/1,
@@ -165,6 +167,12 @@ power_config(Device) -> call(Device, power_config).
 
 -spec configure_power(device(), map()) -> ok | {error, term()}.
 configure_power(Device, Config) -> call(Device, {configure_power, Config}).
+
+-spec power_key_policy(device()) -> {ok, map()} | {error, term()}.
+power_key_policy(Device) -> call(Device, power_key_policy).
+
+-spec configure_power_key(device(), map()) -> ok | {error, term()}.
+configure_power_key(Device, Config) -> call(Device, {configure_power_key, Config}).
 
 -spec coulomb_counter(device()) -> {ok, map()} | {error, term()}.
 coulomb_counter(Device) -> call(Device, coulomb_counter).

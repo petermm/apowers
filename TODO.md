@@ -31,7 +31,7 @@ complete from an in-memory register test alone.
 
 ## P1 - common power-management controls
 
-- [ ] Add a capability-driven power-key policy API for press timing and
+- [x] Add a capability-driven power-key policy API for press timing and
   long-press behavior.
 - [ ] Add charging-LED mode control.
 - [ ] Add the AXP192/AXP202 timer and timer-flag controls.

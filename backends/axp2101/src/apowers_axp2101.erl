@@ -15,6 +15,7 @@
 -define(POWER_OFF_ENABLE, 16#22).
 -define(POWER_DOWN_VOLTAGE, 16#24).
 -define(SLEEP_CONTROL, 16#26).
+-define(POWER_KEY_CONTROL, 16#27).
 -define(ADC_CONTROL, 16#30).
 -define(ADC_DATA, 16#34).
 -define(IRQ_ENABLE1, 16#40).
@@ -49,6 +50,7 @@ capabilities() ->
             current_limit_ma => [100, 500, 900, 1000, 1500, 2000],
             voltage_limit_mv => #{ranges => [{3880, 5080, 80}]}
         },
+        power_key => power_key_capabilities(),
         adc => #{channels => adc_channels()},
         measurements => [battery_voltage, battery_percent, vbus, system_voltage, temperature, ts],
         interrupts => interrupt_events(),
@@ -60,6 +62,7 @@ capabilities() ->
             interrupts,
             output_protection,
             over_temperature_shutdown,
+            power_key,
             shutdown,
             sleep,
             vbus_limits
@@ -116,6 +119,10 @@ handle_request(power_config, Bus, State) ->
     result(power_config(Bus), State);
 handle_request({configure_power, Config}, Bus, State) ->
     result(configure_power(Bus, Config), State);
+handle_request(power_key_policy, Bus, State) ->
+    result(power_key_policy(Bus), State);
+handle_request({configure_power_key, Config}, Bus, State) ->
+    result(configure_power_key(Bus, Config), State);
 handle_request(coulomb_counter, _Bus, State) ->
     {{error, {unsupported, coulomb_counter}}, State};
 handle_request({set_coulomb_counter_state, _CounterState}, _Bus, State) ->
@@ -764,6 +771,84 @@ apply_power(Bus, Config) ->
         {ok, Value} <- [maps:find(Key, Config)]
     ],
     apowers_config:execute(power, Actions).
+
+power_key_policy(Bus) ->
+    case apowers_bus:read_register(Bus, ?POWER_KEY_CONTROL) of
+        {ok, Register} ->
+            {ok, #{
+                power_on_press_ms => power_on_press_ms(Register),
+                power_off_press_ms => power_off_press_ms(Register),
+                long_press_irq_ms => long_press_irq_ms(Register),
+                raw => Register
+            }};
+        Error ->
+            Error
+    end.
+
+configure_power_key(Bus, Config) when is_map(Config) ->
+    Allowed = [power_on_press_ms, power_off_press_ms, long_press_irq_ms],
+    case unknown_keys(Config, Allowed) of
+        [] ->
+            case
+                first_error([
+                    validate_member(Config, power_on_press_ms, power_on_press_values()),
+                    validate_member(Config, power_off_press_ms, power_off_press_values()),
+                    validate_member(Config, long_press_irq_ms, long_press_irq_values())
+                ])
+            of
+                ok ->
+                    case apowers_bus:read_register(Bus, ?POWER_KEY_CONTROL) of
+                        {ok, Old} ->
+                            New = power_key_register(Old, Config),
+                            case New =:= Old of
+                                true -> ok;
+                                false -> apowers_bus:write_register(Bus, ?POWER_KEY_CONTROL, New)
+                            end;
+                        Error ->
+                            Error
+                    end;
+                Error ->
+                    Error
+            end;
+        Unknown ->
+            {error, {unknown_power_key_options, Unknown}}
+    end;
+configure_power_key(_Bus, Config) ->
+    {error, {invalid_power_key_configuration, Config}}.
+
+power_key_capabilities() ->
+    #{
+        power_on_press_ms => power_on_press_values(),
+        power_off_press_ms => power_off_press_values(),
+        long_press_irq_ms => long_press_irq_values()
+    }.
+
+power_key_register(Old, Config) ->
+    PowerOn = value_index(
+        maps:get(power_on_press_ms, Config, power_on_press_ms(Old)), power_on_press_values()
+    ),
+    PowerOff =
+        value_index(
+            maps:get(power_off_press_ms, Config, power_off_press_ms(Old)), power_off_press_values()
+        ) bsl 2,
+    LongPress =
+        value_index(
+            maps:get(long_press_irq_ms, Config, long_press_irq_ms(Old)), long_press_irq_values()
+        ) bsl 4,
+    (Old band 16#C0) bor LongPress bor PowerOff bor PowerOn.
+
+power_on_press_ms(Register) -> element((Register band 16#03) + 1, {128, 512, 1000, 2000}).
+power_off_press_ms(Register) ->
+    element(((Register band 16#0C) bsr 2) + 1, {4000, 6000, 8000, 10000}).
+long_press_irq_ms(Register) -> 1000 + ((Register band 16#30) bsr 4) * 500.
+
+power_on_press_values() -> [128, 512, 1000, 2000].
+power_off_press_values() -> [4000, 6000, 8000, 10000].
+long_press_irq_values() -> [1000, 1500, 2000, 2500].
+
+value_index(Value, Values) -> value_index(Value, Values, 0).
+value_index(Value, [Value | _Rest], Index) -> Index;
+value_index(Value, [_Other | Rest], Index) -> value_index(Value, Rest, Index + 1).
 
 read_interrupts(Bus, Kind) ->
     Start =

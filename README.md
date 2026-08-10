@@ -141,6 +141,7 @@ end.
 | VBUS input | `vbus/1` | `configure_vbus/2` |
 | ADC | `adc/1`, `measurements/1`, `measurement/2` | `configure_adc/2` |
 | Power policy | `power_config/1` | `configure_power/2`, `sleep/1`, `shutdown/1` |
+| Power key | `power_key_policy/1` | `configure_power_key/2` |
 | Charge counter | `coulomb_counter/1` | `set_coulomb_counter_state/2`, `clear_coulomb_counter/1` |
 | Interrupts | `interrupt_status/1` | `enable_interrupts/2`, `disable_interrupts/2`, `clear_interrupts/1` |
 
@@ -186,6 +187,11 @@ Charger changes are validated and applied with charging temporarily disabled.
 The AXP192/AXP202 4.36 V target and AXP2101 4.35/4.40 V targets require
 `allow_unsafe_high_voltage => true` in the same request. Use that escape hatch
 only with a cell explicitly rated for the requested voltage.
+
+Power-key timing is expressed in milliseconds and must be selected from the
+active model's `power_key` capability. AXP192 and AXP202 additionally expose
+`long_press_power_off_enabled`; AXP2101 does not advertise or accept that
+option.
 
 ## Charge counter
 

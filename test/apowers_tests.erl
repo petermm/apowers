@@ -18,6 +18,7 @@ axp192() ->
         16#32 => 16#46,
         16#33 => 16#C8,
         16#34 => 16#41,
+        16#36 => 16#9A,
         16#40 => 0,
         16#41 => 0,
         16#42 => 0,
@@ -48,6 +49,7 @@ axp202() ->
         16#32 => 16#46,
         16#33 => 16#C8,
         16#34 => 16#41,
+        16#36 => 16#9A,
         16#40 => 0,
         16#41 => 0,
         16#42 => 0,
@@ -75,6 +77,7 @@ axp2101() ->
         16#22 => 16#04,
         16#24 => 16#04,
         16#26 => 0,
+        16#27 => 16#26,
         16#30 => 16#1D,
         16#34 => 16#0E,
         16#35 => 16#D8,
@@ -382,6 +385,44 @@ axp19x_partial_write_reporting_test() ->
         )
     end).
 
+axp19x_power_key_policy_test() ->
+    lists:foreach(
+        fun({Address, Registers, Model}) ->
+            with_pmic(Address, Registers, Model, fun(Pmic, Table) ->
+                {ok, Capabilities} = apowers:capability(Pmic, power_key),
+                ?assertEqual(true, maps:get(long_press_power_off_enabled, Capabilities)),
+                ?assertMatch(
+                    {ok, #{
+                        power_on_press_ms := 1000,
+                        power_off_press_ms := 8000,
+                        long_press_irq_ms := 1500,
+                        long_press_power_off_enabled := true
+                    }},
+                    apowers:power_key_policy(Pmic)
+                ),
+                ?assertEqual(
+                    ok,
+                    apowers:configure_power_key(Pmic, #{
+                        power_on_press_ms => 512,
+                        power_off_press_ms => 10000,
+                        long_press_irq_ms => 2500,
+                        long_press_power_off_enabled => false
+                    })
+                ),
+                ?assertEqual(16#73, apowers_test_transport:register(Table, Address, 16#36)),
+                WritesBeforeInvalid = writes(apowers_test_transport:operations(Table)),
+                ?assertMatch(
+                    {error, {invalid_option, power_on_press_ms, 129, _}},
+                    apowers:configure_power_key(Pmic, #{power_on_press_ms => 129})
+                ),
+                ?assertEqual(
+                    WritesBeforeInvalid, writes(apowers_test_transport:operations(Table))
+                )
+            end)
+        end,
+        [{16#34, axp192(), axp192}, {16#35, axp202(), axp202}]
+    ).
+
 axp2101_rails_test() ->
     with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
         {ok, #{rails := Capabilities}} = apowers:capabilities(Pmic),
@@ -504,6 +545,33 @@ axp2101_partial_write_reporting_test() ->
             apowers:configure_power(Pmic, #{
                 power_down_voltage_mv => 3100, battery_detection_enabled => false
             })
+        )
+    end).
+
+axp2101_power_key_policy_test() ->
+    with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
+        {ok, Capabilities} = apowers:capability(Pmic, power_key),
+        ?assertNot(maps:is_key(long_press_power_off_enabled, Capabilities)),
+        ?assertMatch(
+            {ok, #{
+                power_on_press_ms := 1000,
+                power_off_press_ms := 6000,
+                long_press_irq_ms := 2000
+            }},
+            apowers:power_key_policy(Pmic)
+        ),
+        ?assertEqual(
+            ok,
+            apowers:configure_power_key(Pmic, #{
+                power_on_press_ms => 128,
+                power_off_press_ms => 10000,
+                long_press_irq_ms => 1500
+            })
+        ),
+        ?assertEqual(16#1C, apowers_test_transport:register(Table, 16#34, 16#27)),
+        ?assertEqual(
+            {error, {unknown_power_key_options, [long_press_power_off_enabled]}},
+            apowers:configure_power_key(Pmic, #{long_press_power_off_enabled => false})
         )
     end).
 

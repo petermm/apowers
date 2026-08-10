@@ -41,6 +41,7 @@ capabilities() ->
             current_limit_ma => [100, 500, 900, unlimited],
             voltage_limit_mv => #{ranges => [{4000, 4700, 100}]}
         },
+        power_key => power_key_capabilities(),
         adc => #{sample_rate_hz => [25, 50, 100, 200], channels => adc_channels()},
         measurements => [
             acin, vbus, battery_voltage, battery_current, system_voltage, ts, temperature
@@ -55,6 +56,7 @@ capabilities() ->
             ldo3_vbus_passthrough,
             output_protection,
             over_temperature_shutdown,
+            power_key,
             shutdown,
             sleep,
             vbus_limits
@@ -115,6 +117,10 @@ handle_request(power_config, Bus, State) ->
     result(apowers_axp19x_registers:power_config(Bus), State);
 handle_request({configure_power, Config}, Bus, State) ->
     result(apowers_axp19x_registers:configure_power(Bus, Config), State);
+handle_request(power_key_policy, Bus, State) ->
+    result(apowers_axp19x_registers:power_key_policy(Bus), State);
+handle_request({configure_power_key, Config}, Bus, State) ->
+    result(apowers_axp19x_registers:configure_power_key(Bus, Config), State);
 handle_request(coulomb_counter, Bus, State) ->
     case apowers_axp19x_registers:coulomb_counter(Bus) of
         {ok, Counter} -> {{ok, Counter#{state => maps:get(coulomb_state, State)}}, State};
@@ -271,6 +277,14 @@ rail_capabilities() ->
     }.
 
 rail(Ranges) -> #{configurable => true, voltage_mv => #{ranges => Ranges}}.
+
+power_key_capabilities() ->
+    #{
+        power_on_press_ms => [128, 512, 1000, 2000],
+        power_off_press_ms => [4000, 6000, 8000, 10000],
+        long_press_irq_ms => [1000, 1500, 2000, 2500],
+        long_press_power_off_enabled => true
+    }.
 
 ldo4_values() ->
     [

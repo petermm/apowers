@@ -10,6 +10,7 @@
 - Expose the AXP192/AXP202 TS-pin ADC result in raw counts and microvolts.
 - Standardize partial-write errors for rail, charger, ADC, and power-policy
   configuration.
+- Add a capability-driven power-key timing and long-press policy API.
 
 ## 0.1.0
 

@@ -145,6 +145,7 @@ end.
 | Charging LED | `charging_led/1` | `configure_charging_led/2` |
 | Timer | `timer/1` | `configure_timer/2`, `clear_timer_flag/1` |
 | Backup charger | `backup_charger/1` | `configure_backup_charger/2` |
+| Scratch buffer | `scratch_buffer/1`, `read_scratch_buffer/3` | `write_scratch_buffer/3` |
 | Charge counter | `coulomb_counter/1` | `set_coulomb_counter_state/2`, `clear_coulomb_counter/1` |
 | Interrupts | `interrupt_status/1` | `enable_interrupts/2`, `disable_interrupts/2`, `clear_interrupts/1` |
 
@@ -214,6 +215,11 @@ Their backup-battery charger supports 2.5, 3.0, 3.1, and 3.6 V targets and
 50, 100, 200, or 400 microamps. Enable it only for a rechargeable backup cell
 whose chemistry is rated for the configured voltage and current; never charge
 a primary coin cell.
+
+AXP192 provides 6 bytes and AXP202 provides 12 bytes of PMIC-retained scratch
+storage. Offset reads and writes are bounds-checked before access. A
+multi-byte write interrupted by the transport returns
+`configuration_incomplete` with the byte offsets that completed.
 
 ## Charge counter
 

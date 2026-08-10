@@ -8,6 +8,8 @@
 
 -define(GPIO0_CONTROL, 16#90).
 -define(GPIO0_VOLTAGE, 16#91).
+-define(SCRATCH_BUFFER_START, 16#06).
+-define(SCRATCH_BUFFER_SIZE, 6).
 
 model() -> axp192.
 default_address() -> 16#34.
@@ -36,6 +38,7 @@ capabilities() ->
         charging_led => #{modes => charging_led_modes()},
         timer => timer_capabilities(),
         backup_charger => backup_charger_capabilities(),
+        scratch_buffer => #{size_bytes => ?SCRATCH_BUFFER_SIZE},
         adc => #{sample_rate_hz => [25, 50, 100, 200], channels => adc_channels()},
         measurements => [
             acin, vbus, battery_voltage, battery_current, system_voltage, ts, temperature
@@ -54,6 +57,7 @@ capabilities() ->
             output_protection,
             over_temperature_shutdown,
             power_key,
+            scratch_buffer,
             shutdown,
             sleep,
             timer,
@@ -125,6 +129,27 @@ handle_request(backup_charger, Bus, State) ->
     result(apowers_axp19x_registers:backup_charger(Bus), State);
 handle_request({configure_backup_charger, Config}, Bus, State) ->
     result(apowers_axp19x_registers:configure_backup_charger(Bus, Config), State);
+handle_request(scratch_buffer, Bus, State) ->
+    result(
+        apowers_axp19x_registers:read_scratch_buffer(
+            Bus, ?SCRATCH_BUFFER_START, ?SCRATCH_BUFFER_SIZE, {0, ?SCRATCH_BUFFER_SIZE}
+        ),
+        State
+    );
+handle_request({read_scratch_buffer, Offset, Length}, Bus, State) ->
+    result(
+        apowers_axp19x_registers:read_scratch_buffer(
+            Bus, ?SCRATCH_BUFFER_START, ?SCRATCH_BUFFER_SIZE, {Offset, Length}
+        ),
+        State
+    );
+handle_request({write_scratch_buffer, Offset, Data}, Bus, State) ->
+    result(
+        apowers_axp19x_registers:write_scratch_buffer(
+            Bus, ?SCRATCH_BUFFER_START, ?SCRATCH_BUFFER_SIZE, {Offset, Data}
+        ),
+        State
+    );
 handle_request(coulomb_counter, Bus, State) ->
     case apowers_axp19x_registers:coulomb_counter(Bus) of
         {ok, Counter} -> {{ok, Counter#{state => maps:get(coulomb_state, State)}}, State};

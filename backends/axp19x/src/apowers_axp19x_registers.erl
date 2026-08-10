@@ -32,6 +32,8 @@
     clear_timer_flag/1,
     backup_charger/1,
     configure_backup_charger/2,
+    read_scratch_buffer/4,
+    write_scratch_buffer/4,
     initial_coulomb_state/1,
     coulomb_counter/1,
     set_coulomb_counter_state/2,
@@ -1251,6 +1253,51 @@ backup_current_bits(Microamps) -> value_index(Microamps, backup_current_values()
 
 backup_target_values() -> [2500, 3000, 3100, 3600].
 backup_current_values() -> [50, 100, 200, 400].
+
+read_scratch_buffer(_Bus, _StartRegister, Size, {Offset, Length}) when
+    is_integer(Offset),
+    Offset >= 0,
+    is_integer(Length),
+    Length >= 0,
+    Offset + Length =< Size,
+    Length =:= 0
+->
+    {ok, <<>>};
+read_scratch_buffer(Bus, StartRegister, Size, {Offset, Length}) when
+    is_integer(Offset),
+    Offset >= 0,
+    is_integer(Length),
+    Length > 0,
+    Offset + Length =< Size
+->
+    read_registers(Bus, StartRegister + Offset, Length);
+read_scratch_buffer(_Bus, _StartRegister, Size, {Offset, Length}) ->
+    {error, {invalid_scratch_buffer_range, Offset, Length, Size}}.
+
+write_scratch_buffer(Bus, StartRegister, Size, {Offset, Data}) when
+    is_integer(Offset),
+    Offset >= 0,
+    is_binary(Data),
+    Offset + byte_size(Data) =< Size
+->
+    Actions = scratch_write_actions(Bus, StartRegister + Offset, Offset, Data, []),
+    apowers_config:execute(scratch_buffer, lists:reverse(Actions));
+write_scratch_buffer(_Bus, _StartRegister, _Size, {_Offset, Data}) when not is_binary(Data) ->
+    {error, {invalid_scratch_buffer_data, Data}};
+write_scratch_buffer(_Bus, _StartRegister, Size, {Offset, Data}) ->
+    Length =
+        case is_binary(Data) of
+            true -> byte_size(Data);
+            false -> invalid
+        end,
+    {error, {invalid_scratch_buffer_range, Offset, Length, Size}}.
+
+scratch_write_actions(_Bus, _Register, _Offset, <<>>, Actions) ->
+    Actions;
+scratch_write_actions(Bus, Register, Offset, <<Value:8, Rest/binary>>, Actions) ->
+    scratch_write_actions(Bus, Register + 1, Offset + 1, Rest, [
+        {{write_byte, Offset}, fun() -> write_register(Bus, Register, Value) end} | Actions
+    ]).
 
 value_index(Value, Values) -> value_index(Value, Values, 0).
 value_index(Value, [Value | _Rest], Index) -> Index;

@@ -16,6 +16,8 @@
   charger configuration.
 - Add AXP192/AXP202 DCDC automatic/PWM work modes and AXP192 DCDC2 voltage-ramp
   control.
+- Add bounds-checked AXP192/AXP202 scratch-buffer reads and writes with partial
+  failure reporting.
 
 ## 0.1.0
 

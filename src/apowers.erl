@@ -42,6 +42,9 @@
     clear_timer_flag/1,
     backup_charger/1,
     configure_backup_charger/2,
+    scratch_buffer/1,
+    read_scratch_buffer/3,
+    write_scratch_buffer/3,
     coulomb_counter/1,
     set_coulomb_counter_state/2,
     clear_coulomb_counter/1,
@@ -201,6 +204,18 @@ backup_charger(Device) -> call(Device, backup_charger).
 
 -spec configure_backup_charger(device(), map()) -> ok | {error, term()}.
 configure_backup_charger(Device, Config) -> call(Device, {configure_backup_charger, Config}).
+
+-spec scratch_buffer(device()) -> {ok, binary()} | {error, term()}.
+scratch_buffer(Device) -> call(Device, scratch_buffer).
+
+-spec read_scratch_buffer(device(), non_neg_integer(), non_neg_integer()) ->
+    {ok, binary()} | {error, term()}.
+read_scratch_buffer(Device, Offset, Length) ->
+    call(Device, {read_scratch_buffer, Offset, Length}).
+
+-spec write_scratch_buffer(device(), non_neg_integer(), binary()) -> ok | {error, term()}.
+write_scratch_buffer(Device, Offset, Data) ->
+    call(Device, {write_scratch_buffer, Offset, Data}).
 
 -spec coulomb_counter(device()) -> {ok, map()} | {error, term()}.
 coulomb_counter(Device) -> call(Device, coulomb_counter).

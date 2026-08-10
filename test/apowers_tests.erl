@@ -8,6 +8,12 @@ axp192() ->
         16#00 => 0,
         16#01 => 0,
         16#03 => 16#03,
+        16#06 => 1,
+        16#07 => 2,
+        16#08 => 3,
+        16#09 => 4,
+        16#0A => 5,
+        16#0B => 6,
         16#12 => 16#02,
         16#23 => 16#16,
         16#25 => 0,
@@ -43,6 +49,18 @@ axp202() ->
         16#00 => 0,
         16#01 => 0,
         16#03 => 16#41,
+        16#04 => 0,
+        16#05 => 1,
+        16#06 => 2,
+        16#07 => 3,
+        16#08 => 4,
+        16#09 => 5,
+        16#0A => 6,
+        16#0B => 7,
+        16#0C => 8,
+        16#0D => 9,
+        16#0E => 10,
+        16#0F => 11,
         16#12 => 16#4E,
         16#23 => 16#16,
         16#27 => 16#68,
@@ -570,6 +588,46 @@ axp202_dcdc_work_mode_test() ->
                 dcdc2 => #{voltage_ramp => #{enabled => true}}
             })
         )
+    end).
+
+axp19x_scratch_buffer_test() ->
+    with_pmic(16#34, axp192(), axp192, fun(Pmic, Table) ->
+        ?assertEqual({ok, #{size_bytes => 6}}, apowers:capability(Pmic, scratch_buffer)),
+        ?assertEqual({ok, <<1, 2, 3, 4, 5, 6>>}, apowers:scratch_buffer(Pmic)),
+        ?assertEqual({ok, <<3, 4, 5>>}, apowers:read_scratch_buffer(Pmic, 2, 3)),
+        ?assertEqual(ok, apowers:write_scratch_buffer(Pmic, 1, <<16#AA, 16#BB>>)),
+        ?assertEqual({ok, <<16#AA, 16#BB>>}, apowers:read_scratch_buffer(Pmic, 1, 2)),
+        WritesBeforeInvalid = writes(apowers_test_transport:operations(Table)),
+        ?assertEqual(
+            {error, {invalid_scratch_buffer_range, 5, 2, 6}},
+            apowers:read_scratch_buffer(Pmic, 5, 2)
+        ),
+        ?assertEqual(
+            {error, {invalid_scratch_buffer_data, [1, 2]}},
+            apowers:write_scratch_buffer(Pmic, 0, [1, 2])
+        ),
+        ?assertEqual(WritesBeforeInvalid, writes(apowers_test_transport:operations(Table)))
+    end),
+    with_pmic(16#35, axp202(), axp202, fun(Pmic, _Table) ->
+        ?assertEqual(
+            {ok, <<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11>>},
+            apowers:scratch_buffer(Pmic)
+        ),
+        ?assertEqual(ok, apowers:write_scratch_buffer(Pmic, 10, <<16#CC, 16#DD>>)),
+        ?assertEqual({ok, <<16#CC, 16#DD>>}, apowers:read_scratch_buffer(Pmic, 10, 2))
+    end).
+
+axp19x_scratch_buffer_partial_write_test() ->
+    with_pmic(16#34, axp192(), axp192, fun(Pmic, Table) ->
+        ok = apowers_test_transport:fail_next_writes(Table, 16#34, 16#09, 3),
+        assert_incomplete(
+            scratch_buffer,
+            [{write_byte, 2}],
+            {write_byte, 3},
+            apowers:write_scratch_buffer(Pmic, 2, <<16#AA, 16#BB>>)
+        ),
+        ?assertEqual(16#AA, apowers_test_transport:register(Table, 16#34, 16#08)),
+        ?assertEqual(4, apowers_test_transport:register(Table, 16#34, 16#09))
     end).
 
 axp2101_rails_test() ->

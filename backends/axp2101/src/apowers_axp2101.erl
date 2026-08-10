@@ -140,6 +140,12 @@ handle_request(backup_charger, _Bus, State) ->
     {{error, {unsupported, backup_charger}}, State};
 handle_request({configure_backup_charger, _Config}, _Bus, State) ->
     {{error, {unsupported, backup_charger}}, State};
+handle_request(scratch_buffer, _Bus, State) ->
+    {{error, {unsupported, scratch_buffer}}, State};
+handle_request({read_scratch_buffer, _Offset, _Length}, _Bus, State) ->
+    {{error, {unsupported, scratch_buffer}}, State};
+handle_request({write_scratch_buffer, _Offset, _Data}, _Bus, State) ->
+    {{error, {unsupported, scratch_buffer}}, State};
 handle_request(coulomb_counter, _Bus, State) ->
     {{error, {unsupported, coulomb_counter}}, State};
 handle_request({set_coulomb_counter_state, _CounterState}, _Bus, State) ->

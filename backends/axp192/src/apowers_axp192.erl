@@ -48,6 +48,8 @@ capabilities() ->
             charging_led,
             backup_charger,
             coulomb_counter,
+            dcdc_voltage_ramp,
+            dcdc_work_modes,
             interrupts,
             output_protection,
             over_temperature_shutdown,
@@ -187,6 +189,10 @@ apply_rail_action(Bus, {enabled, ldoio, false}) ->
     apowers_bus:update_register(Bus, ?GPIO0_CONTROL, 16#07, 0);
 apply_rail_action(Bus, {enabled, Rail, Enabled}) ->
     apowers_axp19x_registers:set_output_enabled(Bus, Rail, Enabled);
+apply_rail_action(Bus, {work_mode, Rail, Mode}) ->
+    apowers_axp19x_registers:set_output_work_mode(Bus, Rail, Mode);
+apply_rail_action(Bus, {voltage_ramp, dcdc2, Config}) ->
+    apowers_axp19x_registers:set_dcdc2_voltage_ramp(Bus, Config);
 apply_rail_action(Bus, {voltage_mv, ldoio, Millivolts}) ->
     Bits = ((Millivolts - 1800) div 100) bsl 4,
     apowers_bus:update_register(Bus, ?GPIO0_VOLTAGE, 16#F0, Bits);
@@ -195,9 +201,13 @@ apply_rail_action(Bus, {voltage_mv, Rail, Millivolts}) ->
 
 rail_capabilities() ->
     #{
-        dcdc1 => rail([{700, 3500, 25}]),
-        dcdc2 => rail([{700, 2275, 25}]),
-        dcdc3 => rail([{700, 3500, 25}]),
+        dcdc1 => dcdc([{700, 3500, 25}]),
+        dcdc2 => (dcdc([{700, 2275, 25}]))#{
+            voltage_ramp => #{
+                enabled => true, microvolts_per_microsecond => [800, 1600]
+            }
+        },
+        dcdc3 => dcdc([{700, 3500, 25}]),
         ldo2 => rail([{1800, 3300, 100}]),
         ldo3 => rail([{1800, 3300, 100}]),
         ldoio => rail([{1800, 3300, 100}]),
@@ -205,6 +215,7 @@ rail_capabilities() ->
     }.
 
 rail(Ranges) -> #{configurable => true, voltage_mv => #{ranges => Ranges}}.
+dcdc(Ranges) -> (rail(Ranges))#{work_modes => [automatic, pwm]}.
 
 power_key_capabilities() ->
     #{

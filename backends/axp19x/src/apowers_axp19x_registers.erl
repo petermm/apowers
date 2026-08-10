@@ -11,6 +11,8 @@
     validate_outputs/1,
     set_output_enabled/3,
     set_output_voltage/3,
+    set_output_work_mode/3,
+    set_dcdc2_voltage_ramp/2,
     charger/1,
     configure_charger/2,
     vbus/1,
@@ -49,6 +51,7 @@
 -define(CHIP_ID, 16#03).
 -define(POWER_OUTPUT_CONTROL, 16#12).
 -define(DCDC2_VOLTAGE, 16#23).
+-define(DCDC2_VOLTAGE_RAMP, 16#25).
 -define(DCDC1_VOLTAGE, 16#26).
 -define(DCDC3_VOLTAGE, 16#27).
 -define(LDO23_VOLTAGE, 16#28).
@@ -75,6 +78,7 @@
 -define(ADC_ENABLE1, 16#82).
 -define(ADC_ENABLE2, 16#83).
 -define(ADC_RATE, 16#84).
+-define(DCDC_MODE_CONTROL, 16#80).
 -define(OVER_TEMPERATURE_CONTROL, 16#8F).
 -define(TIMER_CONTROL, 16#8A).
 -define(COULOMB_CHARGE_DATA, 16#B0).
@@ -162,15 +166,44 @@ outputs(Bus) ->
     case read_register(Bus, ?POWER_OUTPUT_CONTROL) of
         {ok, Enabled} ->
             case read_registers(Bus, ?DCDC2_VOLTAGE, 6) of
-                {ok, <<Dcdc2:8, _R24:8, _R25:8, Dcdc1:8, Dcdc3:8, Ldo23:8>>} ->
-                    {ok, #{
-                        dcdc1 => output_value(Enabled, ?DCDC1_ENABLE, dc_voltage(Dcdc1, 16#7F)),
-                        dcdc2 => output_value(Enabled, ?DCDC2_ENABLE, dc_voltage(Dcdc2, 16#3F)),
-                        dcdc3 => output_value(Enabled, ?DCDC3_ENABLE, dc_voltage(Dcdc3, 16#7F)),
-                        ldo2 => output_value(Enabled, ?LDO2_ENABLE, ldo_voltage(Ldo23 bsr 4)),
-                        ldo3 => output_value(Enabled, ?LDO3_ENABLE, ldo_voltage(Ldo23 band 16#0F)),
-                        exten => #{enabled => bit(Enabled, ?EXTEN_ENABLE)}
-                    }};
+                {ok, <<Dcdc2:8, _R24:8, Dcdc2Ramp:8, Dcdc1:8, Dcdc3:8, Ldo23:8>>} ->
+                    case read_register(Bus, ?DCDC_MODE_CONTROL) of
+                        {ok, WorkModes} ->
+                            {ok, #{
+                                dcdc1 => dcdc_output_value(
+                                    Enabled,
+                                    ?DCDC1_ENABLE,
+                                    dc_voltage(Dcdc1, 16#7F),
+                                    WorkModes,
+                                    16#08
+                                ),
+                                dcdc2 => (dcdc_output_value(
+                                    Enabled,
+                                    ?DCDC2_ENABLE,
+                                    dc_voltage(Dcdc2, 16#3F),
+                                    WorkModes,
+                                    16#04
+                                ))#{
+                                    voltage_ramp => voltage_ramp_value(Dcdc2Ramp)
+                                },
+                                dcdc3 => dcdc_output_value(
+                                    Enabled,
+                                    ?DCDC3_ENABLE,
+                                    dc_voltage(Dcdc3, 16#7F),
+                                    WorkModes,
+                                    16#02
+                                ),
+                                ldo2 => output_value(
+                                    Enabled, ?LDO2_ENABLE, ldo_voltage(Ldo23 bsr 4)
+                                ),
+                                ldo3 => output_value(
+                                    Enabled, ?LDO3_ENABLE, ldo_voltage(Ldo23 band 16#0F)
+                                ),
+                                exten => #{enabled => bit(Enabled, ?EXTEN_ENABLE)}
+                            }};
+                        Error ->
+                            Error
+                    end;
                 Error ->
                     Error
             end;
@@ -235,6 +268,44 @@ set_output_voltage(_Bus, exten, _Millivolts) ->
 set_output_voltage(_Bus, Output, Millivolts) ->
     {error, {invalid_output_voltage, Output, Millivolts}}.
 
+set_output_work_mode(Bus, Output, Mode) ->
+    case output_work_mode_mask(Output) of
+        {ok, Mask} ->
+            Bits =
+                case Mode of
+                    automatic -> 0;
+                    pwm -> Mask
+                end,
+            update_register(Bus, ?DCDC_MODE_CONTROL, Mask, Bits);
+        error ->
+            {error, {unsupported, {rail_work_mode, Output}}}
+    end.
+
+set_dcdc2_voltage_ramp(Bus, Config) ->
+    case read_register(Bus, ?DCDC2_VOLTAGE_RAMP) of
+        {ok, Old} ->
+            Enabled = enabled_bits(maps:get(enabled, Config, bit(Old, 16#04)), 16#04),
+            Rate = maps:get(
+                microvolts_per_microsecond,
+                Config,
+                maps:get(microvolts_per_microsecond, voltage_ramp_value(Old))
+            ),
+            RateBits =
+                case Rate of
+                    1600 -> 0;
+                    800 -> 1
+                end,
+            New = (Old band 16#FA) bor Enabled bor RateBits,
+            write_if_changed(Bus, ?DCDC2_VOLTAGE_RAMP, Old, New);
+        Error ->
+            Error
+    end.
+
+output_work_mode_mask(dcdc1) -> {ok, 16#08};
+output_work_mode_mask(dcdc2) -> {ok, 16#04};
+output_work_mode_mask(dcdc3) -> {ok, 16#02};
+output_work_mode_mask(_Output) -> error.
+
 set_dc_voltage(Bus, Register, Mask, _Output, Millivolts, Maximum) when
     is_integer(Millivolts),
     Millivolts >= 700,
@@ -273,6 +344,27 @@ output_enable_mask(Output) -> {error, {invalid_output, Output}}.
 
 output_value(Enabled, Mask, Voltage) ->
     #{enabled => bit(Enabled, Mask), voltage_mv => Voltage}.
+
+dcdc_output_value(Enabled, EnableMask, Voltage, WorkModes, WorkModeMask) ->
+    (output_value(Enabled, EnableMask, Voltage))#{
+        work_mode => dcdc_work_mode(WorkModes, WorkModeMask)
+    }.
+
+dcdc_work_mode(Register, Mask) ->
+    case bit(Register, Mask) of
+        true -> pwm;
+        false -> automatic
+    end.
+
+voltage_ramp_value(Register) ->
+    #{
+        enabled => bit(Register, 16#04),
+        microvolts_per_microsecond =>
+            case bit(Register, 16#01) of
+                true -> 800;
+                false -> 1600
+            end
+    }.
 
 dc_voltage(Register, Mask) ->
     700 + (Register band Mask) * 25.

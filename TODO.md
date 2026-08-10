@@ -36,7 +36,7 @@ complete from an in-memory register test alone.
 - [x] Add charging-LED mode control.
 - [x] Add the AXP192/AXP202 timer and timer-flag controls.
 - [x] Add the AXP192/AXP202 backup-battery charger.
-- [ ] Add DCDC PWM/automatic work modes and supported VRC/DVM controls.
+- [x] Add DCDC PWM/automatic work modes and supported VRC/DVM controls.
 - [ ] Add AXP192/AXP202 scratch data-buffer access with strict size bounds.
 - [ ] Add AXP192 GPIO input, output, ADC, and PWM support. GPIO ADC readings
   belong here because selecting ADC mode changes pin configuration.

@@ -14,6 +14,7 @@
 -define(GPIO0_CONTROL, 16#90).
 -define(GPIO0_VOLTAGE, 16#91).
 -define(INPUT_POWER_CONTROL, 16#30).
+-define(DCDC_MODE_CONTROL, 16#80).
 -define(IRQ_ENABLE1, 16#40).
 -define(IRQ_STATUS1, 16#48).
 -define(MODULE_ID, 16#41).
@@ -57,6 +58,7 @@ capabilities() ->
             charging_led,
             backup_charger,
             coulomb_counter,
+            dcdc_work_modes,
             interrupts,
             ldo3_vbus_passthrough,
             output_protection,
@@ -172,10 +174,14 @@ rails(Bus) ->
     case apowers_bus:read_register(Bus, ?OUTPUT_CONTROL) of
         {ok, Enabled} ->
             case read_rail_registers(Bus) of
-                {ok, Dcdc2, Dcdc3, Ldo24, Ldo3, Gpio0Control, Gpio0Voltage} ->
+                {ok, Dcdc2, Dcdc3, Ldo24, Ldo3, Gpio0Control, Gpio0Voltage, WorkModes} ->
                     {ok, #{
-                        dcdc2 => rail_value(Enabled, 16#10, 700 + (Dcdc2 band 16#3F) * 25),
-                        dcdc3 => rail_value(Enabled, 16#02, 700 + (Dcdc3 band 16#7F) * 25),
+                        dcdc2 => dcdc_value(
+                            Enabled, 16#10, 700 + (Dcdc2 band 16#3F) * 25, WorkModes, 16#04
+                        ),
+                        dcdc3 => dcdc_value(
+                            Enabled, 16#02, 700 + (Dcdc3 band 16#7F) * 25, WorkModes, 16#02
+                        ),
                         ldo2 => rail_value(Enabled, 16#04, 1800 + ((Ldo24 bsr 4) band 16#0F) * 100),
                         ldo3 => ldo3_value(Enabled, Ldo3),
                         ldo4 => rail_value(Enabled, 16#08, ldo4_voltage(Ldo24 band 16#0F)),
@@ -198,7 +204,13 @@ read_rail_registers(Bus) ->
                 {ok, <<Dcdc3:8, Ldo24:8, Ldo3:8>>} ->
                     case apowers_bus:read_registers(Bus, ?GPIO0_CONTROL, 2) of
                         {ok, <<Gpio0Control:8, Gpio0Voltage:8>>} ->
-                            {ok, Dcdc2, Dcdc3, Ldo24, Ldo3, Gpio0Control, Gpio0Voltage};
+                            case apowers_bus:read_register(Bus, ?DCDC_MODE_CONTROL) of
+                                {ok, WorkModes} ->
+                                    {ok, Dcdc2, Dcdc3, Ldo24, Ldo3, Gpio0Control, Gpio0Voltage,
+                                        WorkModes};
+                                Error ->
+                                    Error
+                            end;
                         Error ->
                             Error
                     end;
@@ -211,6 +223,15 @@ read_rail_registers(Bus) ->
 
 rail_value(Enabled, Mask, Voltage) ->
     #{enabled => (Enabled band Mask) =/= 0, voltage_mv => Voltage}.
+
+dcdc_value(Enabled, EnableMask, Voltage, WorkModes, WorkModeMask) ->
+    (rail_value(Enabled, EnableMask, Voltage))#{
+        work_mode =>
+            case (WorkModes band WorkModeMask) =/= 0 of
+                true -> pwm;
+                false -> automatic
+            end
+    }.
 
 ldo3_value(Enabled, Register) when (Register band 16#80) =/= 0 ->
     #{enabled => (Enabled band 16#40) =/= 0, source => vbus, mode => passthrough};
@@ -237,6 +258,8 @@ apply_rail_action(Bus, {enabled, Rail, Enabled}) ->
     set_rail_enabled(Bus, Rail, Enabled);
 apply_rail_action(Bus, {mode, Rail, Mode}) ->
     set_rail_mode(Bus, Rail, Mode);
+apply_rail_action(Bus, {work_mode, Rail, Mode}) ->
+    set_rail_work_mode(Bus, Rail, Mode);
 apply_rail_action(Bus, {voltage_mv, Rail, Millivolts}) ->
     set_rail_voltage(Bus, Rail, Millivolts).
 
@@ -283,10 +306,27 @@ set_rail_mode(Bus, ldo3, passthrough) ->
 set_rail_mode(_Bus, Rail, Mode) ->
     {error, {unsupported, {rail_mode, Rail, Mode}}}.
 
+set_rail_work_mode(Bus, Rail, Mode) ->
+    case rail_work_mode_mask(Rail) of
+        {ok, Mask} ->
+            Bits =
+                case Mode of
+                    automatic -> 0;
+                    pwm -> Mask
+                end,
+            apowers_bus:update_register(Bus, ?DCDC_MODE_CONTROL, Mask, Bits);
+        error ->
+            {error, {unsupported, {rail_work_mode, Rail}}}
+    end.
+
+rail_work_mode_mask(dcdc2) -> {ok, 16#04};
+rail_work_mode_mask(dcdc3) -> {ok, 16#02};
+rail_work_mode_mask(_Rail) -> error.
+
 rail_capabilities() ->
     #{
-        dcdc2 => rail([{700, 2275, 25}]),
-        dcdc3 => rail([{700, 3500, 25}]),
+        dcdc2 => dcdc([{700, 2275, 25}]),
+        dcdc3 => dcdc([{700, 3500, 25}]),
         ldo2 => rail([{1800, 3300, 100}]),
         ldo3 => (rail([{700, 3500, 25}]))#{
             modes => [ldo, passthrough],
@@ -297,6 +337,7 @@ rail_capabilities() ->
     }.
 
 rail(Ranges) -> #{configurable => true, voltage_mv => #{ranges => Ranges}}.
+dcdc(Ranges) -> (rail(Ranges))#{work_modes => [automatic, pwm]}.
 
 power_key_capabilities() ->
     #{

@@ -14,6 +14,8 @@
 - Add unified charging-LED automatic and manual modes.
 - Add AXP192/AXP202 timer control, timeout acknowledgement, and backup-battery
   charger configuration.
+- Add AXP192/AXP202 DCDC automatic/PWM work modes and AXP192 DCDC2 voltage-ramp
+  control.
 
 ## 0.1.0
 

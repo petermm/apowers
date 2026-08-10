@@ -11,12 +11,20 @@ plan(Config, RailCapabilities) when is_map(Config) ->
             Entries = maps:to_list(Config),
             Disables = [{enabled, Rail, false} || {Rail, #{enabled := false}} <- Entries],
             Modes = [{mode, Rail, Mode} || {Rail, #{mode := Mode}} <- Entries],
+            WorkModes = [
+                {work_mode, Rail, WorkMode}
+             || {Rail, #{work_mode := WorkMode}} <- Entries
+            ],
+            VoltageRamps = [
+                {voltage_ramp, Rail, Ramp}
+             || {Rail, #{voltage_ramp := Ramp}} <- Entries
+            ],
             Voltages = [
                 {voltage_mv, Rail, Millivolts}
              || {Rail, #{voltage_mv := Millivolts}} <- Entries
             ],
             Enables = [{enabled, Rail, true} || {Rail, #{enabled := true}} <- Entries],
-            {ok, Disables ++ Modes ++ Voltages ++ Enables};
+            {ok, Disables ++ Modes ++ WorkModes ++ VoltageRamps ++ Voltages ++ Enables};
         Error ->
             Error
     end;
@@ -53,10 +61,16 @@ validate_rails([{Rail, Config} | Rest], Capabilities) ->
 
 validate_rail_config(Rail, Config, Capability) when is_map(Config) ->
     Allowed =
-        case maps:is_key(modes, Capability) of
-            true -> [enabled, voltage_mv, mode];
-            false -> [enabled, voltage_mv]
-        end,
+        [enabled, voltage_mv] ++
+            [
+                Option
+             || {Option, CapabilityKey} <- [
+                    {mode, modes},
+                    {work_mode, work_modes},
+                    {voltage_ramp, voltage_ramp}
+                ],
+                maps:is_key(CapabilityKey, Capability)
+            ],
     Unknown = [Key || Key <- maps:keys(Config), not lists:member(Key, Allowed)],
     case Unknown of
         [_ | _] ->
@@ -65,6 +79,8 @@ validate_rail_config(Rail, Config, Capability) when is_map(Config) ->
             first_error([
                 validate_enabled(Rail, maps:find(enabled, Config)),
                 validate_mode(Rail, maps:find(mode, Config), Capability),
+                validate_work_mode(Rail, maps:find(work_mode, Config), Capability),
+                validate_voltage_ramp(Rail, maps:find(voltage_ramp, Config), Capability),
                 validate_voltage(Rail, maps:find(voltage_mv, Config), Capability),
                 validate_voltage_mode(
                     Rail,
@@ -90,6 +106,52 @@ validate_mode(Rail, {ok, Mode}, #{modes := Modes}) ->
     end;
 validate_mode(Rail, {ok, _Mode}, _Capability) ->
     {error, {unsupported, {rail_mode, Rail}}}.
+
+validate_work_mode(_Rail, error, _Capability) ->
+    ok;
+validate_work_mode(Rail, {ok, Mode}, #{work_modes := Modes}) ->
+    case lists:member(Mode, Modes) of
+        true -> ok;
+        false -> {error, {invalid_rail_work_mode, Rail, Mode, Modes}}
+    end;
+validate_work_mode(Rail, {ok, _Mode}, _Capability) ->
+    {error, {unsupported, {rail_work_mode, Rail}}}.
+
+validate_voltage_ramp(_Rail, error, _Capability) ->
+    ok;
+validate_voltage_ramp(Rail, {ok, Ramp}, #{voltage_ramp := Capability}) when is_map(Ramp) ->
+    Unknown = [
+        Key
+     || Key <- maps:keys(Ramp),
+        not lists:member(Key, [enabled, microvolts_per_microsecond])
+    ],
+    case Unknown of
+        [] ->
+            first_error([
+                validate_ramp_enabled(Rail, maps:find(enabled, Ramp)),
+                validate_ramp_rate(Rail, maps:find(microvolts_per_microsecond, Ramp), Capability)
+            ]);
+        [_ | _] ->
+            {error, {unknown_voltage_ramp_options, Rail, Unknown}}
+    end;
+validate_voltage_ramp(Rail, {ok, Ramp}, #{voltage_ramp := _Capability}) ->
+    {error, {invalid_voltage_ramp_configuration, Rail, Ramp}};
+validate_voltage_ramp(Rail, {ok, _Ramp}, _Capability) ->
+    {error, {unsupported, {voltage_ramp, Rail}}}.
+
+validate_ramp_enabled(_Rail, error) ->
+    ok;
+validate_ramp_enabled(_Rail, {ok, Enabled}) when is_boolean(Enabled) -> ok;
+validate_ramp_enabled(Rail, {ok, Enabled}) ->
+    {error, {invalid_voltage_ramp_enabled, Rail, Enabled}}.
+
+validate_ramp_rate(_Rail, error, _Capability) ->
+    ok;
+validate_ramp_rate(Rail, {ok, Rate}, #{microvolts_per_microsecond := Rates}) ->
+    case lists:member(Rate, Rates) of
+        true -> ok;
+        false -> {error, {invalid_voltage_ramp_rate, Rail, Rate, Rates}}
+    end.
 
 validate_voltage(_Rail, error, _Capability) ->
     ok;

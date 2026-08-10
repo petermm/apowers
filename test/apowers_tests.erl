@@ -10,6 +10,7 @@ axp192() ->
         16#03 => 16#03,
         16#12 => 16#02,
         16#23 => 16#16,
+        16#25 => 0,
         16#26 => 16#68,
         16#27 => 16#48,
         16#28 => 16#CF,
@@ -30,6 +31,7 @@ axp192() ->
         16#82 => 16#83,
         16#83 => 16#80,
         16#84 => 16#32,
+        16#80 => 0,
         16#8A => 16#85,
         16#90 => 16#02,
         16#91 => 16#F0,
@@ -63,6 +65,7 @@ axp202() ->
         16#82 => 16#83,
         16#83 => 16#80,
         16#84 => 16#32,
+        16#80 => 0,
         16#8A => 16#85,
         16#90 => 16#02,
         16#91 => 16#F0,
@@ -235,7 +238,7 @@ axp192_tbeam_profile_test() ->
     with_pmic(16#34, axp192(), axp192, fun(Pmic, _Table) ->
         ?assertEqual(ok, apowers_tbeam:configure(Pmic)),
         {ok, Rails} = apowers:rails(Pmic),
-        ?assertEqual(#{enabled => true, voltage_mv => 3300}, maps:get(dcdc1, Rails)),
+        ?assertMatch(#{enabled := true, voltage_mv := 3300}, maps:get(dcdc1, Rails)),
         ?assertEqual(false, maps:get(enabled, maps:get(dcdc2, Rails))),
         ?assertEqual({ok, [dcdc1, dcdc3]}, apowers:protected_rails(Pmic))
     end).
@@ -506,6 +509,68 @@ axp19x_backup_charger_test() ->
         end,
         [{16#34, axp192(), axp192}, {16#35, axp202(), axp202}]
     ).
+
+axp192_dcdc_work_mode_and_ramp_test() ->
+    with_pmic(16#34, axp192(), axp192, fun(Pmic, Table) ->
+        {ok, #{rails := #{dcdc2 := Capabilities}}} = apowers:capabilities(Pmic),
+        ?assertEqual([automatic, pwm], maps:get(work_modes, Capabilities)),
+        ?assertMatch(
+            {ok, #{
+                work_mode := automatic,
+                voltage_ramp := #{
+                    enabled := false, microvolts_per_microsecond := 1600
+                }
+            }},
+            apowers:rail(Pmic, dcdc2)
+        ),
+        ?assertEqual(
+            ok,
+            apowers:configure_rails(Pmic, #{
+                dcdc1 => #{work_mode => pwm},
+                dcdc2 => #{
+                    work_mode => pwm,
+                    voltage_ramp => #{
+                        enabled => true, microvolts_per_microsecond => 800
+                    }
+                }
+            })
+        ),
+        ?assertEqual(16#0C, apowers_test_transport:register(Table, 16#34, 16#80) band 16#0E),
+        ?assertEqual(16#05, apowers_test_transport:register(Table, 16#34, 16#25) band 16#05),
+        ?assertMatch(
+            {ok, #{
+                work_mode := pwm,
+                voltage_ramp := #{enabled := true, microvolts_per_microsecond := 800}
+            }},
+            apowers:rail(Pmic, dcdc2)
+        ),
+        WritesBeforeInvalid = writes(apowers_test_transport:operations(Table)),
+        ?assertMatch(
+            {error, {invalid_voltage_ramp_rate, dcdc2, 1200, [800, 1600]}},
+            apowers:configure_rails(Pmic, #{
+                dcdc2 => #{voltage_ramp => #{microvolts_per_microsecond => 1200}}
+            })
+        ),
+        ?assertEqual(WritesBeforeInvalid, writes(apowers_test_transport:operations(Table)))
+    end).
+
+axp202_dcdc_work_mode_test() ->
+    with_pmic(16#35, axp202(), axp202, fun(Pmic, Table) ->
+        ?assertEqual(
+            ok,
+            apowers:configure_rails(Pmic, #{
+                dcdc2 => #{work_mode => pwm}, dcdc3 => #{work_mode => pwm}
+            })
+        ),
+        ?assertEqual(16#06, apowers_test_transport:register(Table, 16#35, 16#80) band 16#06),
+        ?assertMatch({ok, #{work_mode := pwm}}, apowers:rail(Pmic, dcdc3)),
+        ?assertEqual(
+            {error, {unknown_rail_options, dcdc2, [voltage_ramp]}},
+            apowers:configure_rails(Pmic, #{
+                dcdc2 => #{voltage_ramp => #{enabled => true}}
+            })
+        )
+    end).
 
 axp2101_rails_test() ->
     with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->

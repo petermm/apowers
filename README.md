@@ -186,6 +186,12 @@ ok = apowers:configure_rails(Pmic, #{
 }).
 ```
 
+DCDC rails that advertise `work_modes` accept `work_mode => automatic | pwm`.
+AXP192 DCDC2 also exposes a nested `voltage_ramp` configuration with
+`enabled` and an exact `microvolts_per_microsecond` value from its capability.
+AXP202 does not advertise voltage-ramp control because XPowersLib leaves that
+path unimplemented for the device.
+
 Charger changes are validated and applied with charging temporarily disabled.
 The AXP192/AXP202 4.36 V target and AXP2101 4.35/4.40 V targets require
 `allow_unsafe_high_voltage => true` in the same request. Use that escape hatch

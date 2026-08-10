@@ -42,6 +42,12 @@
     clear_timer_flag/1,
     backup_charger/1,
     configure_backup_charger/2,
+    gpio/2,
+    configure_gpio/3,
+    set_gpio_output/3,
+    gpio_adc/2,
+    pwm/2,
+    configure_pwm/3,
     scratch_buffer/1,
     read_scratch_buffer/3,
     write_scratch_buffer/3,
@@ -65,6 +71,8 @@
 -type rail() :: atom().
 -type measurement_channel() :: atom().
 -type interrupt_event() :: atom().
+-type gpio_pin() :: gpio0 | gpio1 | gpio2 | gpio3 | gpio4 | gpio5.
+-type gpio_output() :: low | high_impedance.
 -type coulomb_state() :: running | suspended | disabled | enabled_unknown.
 -type rail_configuration() :: #{
     rail() => #{enabled => boolean(), voltage_mv => integer(), mode => atom()}
@@ -95,6 +103,8 @@
     rail/0,
     measurement_channel/0,
     interrupt_event/0,
+    gpio_pin/0,
+    gpio_output/0,
     coulomb_state/0,
     rail_configuration/0,
     options/0
@@ -204,6 +214,24 @@ backup_charger(Device) -> call(Device, backup_charger).
 
 -spec configure_backup_charger(device(), map()) -> ok | {error, term()}.
 configure_backup_charger(Device, Config) -> call(Device, {configure_backup_charger, Config}).
+
+-spec gpio(device(), gpio_pin()) -> {ok, map()} | {error, term()}.
+gpio(Device, Pin) -> call(Device, {gpio, Pin}).
+
+-spec configure_gpio(device(), gpio_pin(), map()) -> ok | {error, term()}.
+configure_gpio(Device, Pin, Config) -> call(Device, {configure_gpio, Pin, Config}).
+
+-spec set_gpio_output(device(), gpio_pin(), gpio_output()) -> ok | {error, term()}.
+set_gpio_output(Device, Pin, Output) -> call(Device, {set_gpio_output, Pin, Output}).
+
+-spec gpio_adc(device(), gpio_pin()) -> {ok, map()} | {error, term()}.
+gpio_adc(Device, Pin) -> call(Device, {gpio_adc, Pin}).
+
+-spec pwm(device(), gpio_pin()) -> {ok, map()} | {error, term()}.
+pwm(Device, Pin) -> call(Device, {pwm, Pin}).
+
+-spec configure_pwm(device(), gpio_pin(), map()) -> ok | {error, term()}.
+configure_pwm(Device, Pin, Config) -> call(Device, {configure_pwm, Pin, Config}).
 
 -spec scratch_buffer(device()) -> {ok, binary()} | {error, term()}.
 scratch_buffer(Device) -> call(Device, scratch_buffer).
@@ -318,6 +346,18 @@ handle_call({measurement, Channel} = Request, _From, State) ->
         true -> dispatch(Request, State);
         false -> reply({error, {unsupported_measurement, Channel}}, State)
     end;
+handle_call({gpio, _Pin} = Request, _From, State) ->
+    dispatch_if_capable(gpio, Request, State);
+handle_call({configure_gpio, _Pin, _Config} = Request, _From, State) ->
+    dispatch_if_capable(gpio, Request, State);
+handle_call({set_gpio_output, _Pin, _Output} = Request, _From, State) ->
+    dispatch_if_capable(gpio, Request, State);
+handle_call({gpio_adc, _Pin} = Request, _From, State) ->
+    dispatch_if_capable(gpio, Request, State);
+handle_call({pwm, _Pin} = Request, _From, State) ->
+    dispatch_if_capable(pwm, Request, State);
+handle_call({configure_pwm, _Pin, _Config} = Request, _From, State) ->
+    dispatch_if_capable(pwm, Request, State);
 handle_call(Request, _From, State) ->
     dispatch(Request, State).
 
@@ -333,6 +373,12 @@ dispatch(Request, State) ->
     reply(Reply, State#{backend_state := NewBackendState}).
 
 reply(Result, State) -> {reply, Result, State}.
+
+dispatch_if_capable(Feature, Request, State) ->
+    case maps:is_key(Feature, maps:get(capabilities, State)) of
+        true -> dispatch(Request, State);
+        false -> reply({error, {unsupported, Feature}}, State)
+    end.
 
 select_backend(auto, AddressOption, BaseBus) ->
     Addresses =

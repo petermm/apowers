@@ -145,6 +145,8 @@ end.
 | Charging LED | `charging_led/1` | `configure_charging_led/2` |
 | Timer | `timer/1` | `configure_timer/2`, `clear_timer_flag/1` |
 | Backup charger | `backup_charger/1` | `configure_backup_charger/2` |
+| GPIO | `gpio/2`, `gpio_adc/2` | `configure_gpio/3`, `set_gpio_output/3` |
+| PWM | `pwm/2` | `configure_pwm/3` |
 | Scratch buffer | `scratch_buffer/1`, `read_scratch_buffer/3` | `write_scratch_buffer/3` |
 | Charge counter | `coulomb_counter/1` | `set_coulomb_counter_state/2`, `clear_coulomb_counter/1` |
 | Interrupts | `interrupt_status/1` | `enable_interrupts/2`, `disable_interrupts/2`, `clear_interrupts/1` |
@@ -220,6 +222,57 @@ AXP192 provides 6 bytes and AXP202 provides 12 bytes of PMIC-retained scratch
 storage. Offset reads and writes are bounds-checked before access. A
 multi-byte write interrupted by the transport returns
 `configuration_incomplete` with the byte offsets that completed.
+
+## AXP192 GPIO and PWM
+
+AXP192 exposes six multifunction pins. Query the `gpio` and `pwm`
+capabilities before using them; AXP202 and AXP2101 currently report these APIs
+as unsupported. GPIO0-2 support optional input pull-downs, GPIO0-3 support ADC,
+and GPIO1-2 can produce PWM.
+
+GPIO outputs are open-drain. APowers therefore names the two output states
+`low` and `high_impedance` instead of implying that the PMIC can actively drive
+the pin high:
+
+```erlang
+ok = apowers:configure_gpio(Pmic, gpio4, #{
+    mode => open_drain,
+    output => high_impedance
+}),
+ok = apowers:set_gpio_output(Pmic, gpio4, low),
+{ok, #{input_level := Level, output := low}} = apowers:gpio(Pmic, gpio4).
+```
+
+GPIO ADC ranges use explicit microvolt bounds. Configuring ADC mode enables the
+pin's ADC channel; selecting input, open-drain, or PWM mode disables that
+channel. ADC results contain integer raw counts and microvolts:
+
+```erlang
+ok = apowers:configure_gpio(Pmic, gpio3, #{
+    mode => adc,
+    input_range_microvolts => {0, 2047500}
+}),
+{ok, #{raw := Raw, microvolts := Microvolts}} = apowers:gpio_adc(Pmic, gpio3).
+```
+
+PWM setup uses meaningful timing units instead of the datasheet's X/Y names.
+The source clock is 2.25 MHz, divided by `clock_divider` and `period_ticks`;
+`active_ticks` must be between zero and the selected period. `pwm/2` reports
+the rounded frequency in hertz and duty in parts per thousand.
+
+```erlang
+ok = apowers:configure_pwm(Pmic, gpio1, #{
+    clock_divider => 10,
+    period_ticks => 100,
+    active_ticks => 25
+}).
+```
+
+These are shared-function pins. Configuring GPIO0 displaces the `ldoio` rail,
+GPIO3 or GPIO4 displaces external-charge control, and GPIO5 displaces `N_RSTO`.
+The capability map exposes those relationships under `shared_with`. PWM on
+GPIO1 or GPIO2 drives its high level from VINT; follow the board and PMIC
+electrical limits, including the datasheet restriction on low-value pull-downs.
 
 ## Charge counter
 

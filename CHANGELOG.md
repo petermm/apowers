@@ -18,6 +18,8 @@
   control.
 - Add bounds-checked AXP192/AXP202 scratch-buffer reads and writes with partial
   failure reporting.
+- Add capability-driven AXP192 GPIO input, open-drain output, ADC, and PWM
+  controls with explicit shared-pin ownership and partial-failure reporting.
 
 ## 0.1.0
 

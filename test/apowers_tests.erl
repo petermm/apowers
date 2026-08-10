@@ -34,13 +34,35 @@ axp192() ->
         16#4A => 0,
         16#62 => 16#AB,
         16#63 => 16#0C,
+        16#64 => 16#12,
+        16#65 => 16#03,
+        16#66 => 16#45,
+        16#67 => 16#06,
+        16#68 => 16#78,
+        16#69 => 16#09,
+        16#6A => 16#AB,
+        16#6B => 16#0C,
         16#82 => 16#83,
         16#83 => 16#80,
         16#84 => 16#32,
+        16#85 => 0,
         16#80 => 0,
         16#8A => 16#85,
         16#90 => 16#02,
         16#91 => 16#F0,
+        16#92 => 16#01,
+        16#93 => 16#01,
+        16#94 => 16#10,
+        16#95 => 0,
+        16#96 => 0,
+        16#97 => 0,
+        16#98 => 0,
+        16#99 => 16#16,
+        16#9A => 16#0B,
+        16#9B => 0,
+        16#9C => 16#16,
+        16#9D => 16#0B,
+        16#9E => 16#20,
         16#B8 => 0
     }.
 
@@ -629,6 +651,192 @@ axp19x_scratch_buffer_partial_write_test() ->
         ?assertEqual(16#AA, apowers_test_transport:register(Table, 16#34, 16#08)),
         ?assertEqual(4, apowers_test_transport:register(Table, 16#34, 16#09))
     end).
+
+axp192_gpio_digital_io_test() ->
+    with_pmic(16#34, axp192(), axp192, fun(Pmic, Table) ->
+        {ok, GpioCapabilities} = apowers:capability(Pmic, gpio),
+        ?assertMatch(
+            #{pins := #{gpio0 := #{shared_with := [ldoio]}, gpio5 := #{modes := _}}},
+            GpioCapabilities
+        ),
+        ?assertMatch({ok, #{pins := [gpio1, gpio2]}}, apowers:capability(Pmic, pwm)),
+        ?assertMatch(
+            {ok, #{mode := ldo}},
+            apowers:gpio(Pmic, gpio0)
+        ),
+
+        ?assertEqual(
+            ok,
+            apowers:configure_gpio(Pmic, gpio0, #{mode => input, pull => down})
+        ),
+        ?assertEqual(16#01, apowers_test_transport:register(Table, 16#34, 16#90)),
+        ?assertEqual(16#01, apowers_test_transport:register(Table, 16#34, 16#97)),
+        ?assertEqual(0, apowers_test_transport:register(Table, 16#34, 16#83) band 16#08),
+        ?assertMatch(
+            {ok, #{mode := input, pull := down, input_level := high}},
+            apowers:gpio(Pmic, gpio0)
+        ),
+
+        ?assertEqual(
+            ok,
+            apowers:configure_gpio(Pmic, gpio0, #{mode => open_drain})
+        ),
+        ?assertEqual(16#01, apowers_test_transport:register(Table, 16#34, 16#94) band 1),
+        ?assertMatch(
+            {ok, #{mode := open_drain, output := high_impedance}},
+            apowers:gpio(Pmic, gpio0)
+        ),
+        ?assertEqual(ok, apowers:set_gpio_output(Pmic, gpio0, low)),
+        ?assertEqual(0, apowers_test_transport:register(Table, 16#34, 16#94) band 1),
+
+        WritesBeforeInvalid = writes(apowers_test_transport:operations(Table)),
+        ?assertEqual(
+            {error, {unsupported, {gpio_pull, gpio4}}},
+            apowers:configure_gpio(Pmic, gpio4, #{mode => input, pull => down})
+        ),
+        ?assertEqual(
+            {error, {gpio_not_open_drain, gpio1, input}},
+            apowers:set_gpio_output(Pmic, gpio1, low)
+        ),
+        ?assertEqual(WritesBeforeInvalid, writes(apowers_test_transport:operations(Table)))
+    end).
+
+axp192_gpio_adc_test() ->
+    with_pmic(16#34, axp192(), axp192, fun(Pmic, Table) ->
+        WritesBeforeInvalid = writes(apowers_test_transport:operations(Table)),
+        ?assertMatch(
+            {error, {invalid_gpio_adc_range, gpio3, _, _}},
+            apowers:configure_gpio(Pmic, gpio3, #{
+                mode => adc, input_range_microvolts => {0, 3300000}
+            })
+        ),
+        ?assertEqual(WritesBeforeInvalid, writes(apowers_test_transport:operations(Table))),
+
+        ok = apowers_test_transport:fail_next_writes(Table, 16#34, 16#95, 3),
+        assert_incomplete(
+            gpio,
+            [set_adc_input_range, enable_adc],
+            set_mode,
+            apowers:configure_gpio(Pmic, gpio3, #{
+                mode => adc, input_range_microvolts => {700000, 2747500}
+            })
+        ),
+
+        ?assertEqual(
+            ok,
+            apowers:configure_gpio(Pmic, gpio3, #{
+                mode => adc, input_range_microvolts => {700000, 2747500}
+            })
+        ),
+        ?assertEqual(16#83, apowers_test_transport:register(Table, 16#34, 16#95) band 16#83),
+        ?assertEqual(16#01, apowers_test_transport:register(Table, 16#34, 16#83) band 16#01),
+        ?assertEqual(16#08, apowers_test_transport:register(Table, 16#34, 16#85) band 16#08),
+        ?assertEqual(
+            {ok, #{
+                raw => 16#ABC,
+                microvolts => 2074000,
+                input_range_microvolts => {700000, 2747500}
+            }},
+            apowers:gpio_adc(Pmic, gpio3)
+        ),
+
+        ?assertEqual(ok, apowers:configure_gpio(Pmic, gpio3, #{mode => input})),
+        ?assertEqual(
+            {error, {gpio_adc_not_enabled, gpio3, input}},
+            apowers:gpio_adc(Pmic, gpio3)
+        ),
+        ?assertEqual(
+            {error, {unsupported, {gpio_adc, gpio4}}}, apowers:gpio_adc(Pmic, gpio4)
+        )
+    end).
+
+axp192_pwm_test() ->
+    with_pmic(16#34, axp192(), axp192, fun(Pmic, Table) ->
+        ?assertEqual(
+            ok,
+            apowers:configure_pwm(Pmic, gpio1, #{
+                clock_divider => 10, period_ticks => 100, active_ticks => 25
+            })
+        ),
+        ?assertEqual(9, apowers_test_transport:register(Table, 16#34, 16#98)),
+        ?assertEqual(100, apowers_test_transport:register(Table, 16#34, 16#99)),
+        ?assertEqual(25, apowers_test_transport:register(Table, 16#34, 16#9A)),
+        ?assertEqual(2, apowers_test_transport:register(Table, 16#34, 16#92) band 7),
+        ?assertEqual(0, apowers_test_transport:register(Table, 16#34, 16#83) band 4),
+        ?assertMatch(
+            {ok, #{
+                enabled := true,
+                clock_divider := 10,
+                period_ticks := 100,
+                active_ticks := 25,
+                frequency_hz := 2250,
+                duty_per_mille := 250
+            }},
+            apowers:pwm(Pmic, gpio1)
+        ),
+
+        WritesBeforeInvalid = writes(apowers_test_transport:operations(Table)),
+        ?assertEqual(
+            {error, {invalid_pwm_active_ticks, gpio1, 101, {0, 100}}},
+            apowers:configure_pwm(Pmic, gpio1, #{
+                clock_divider => 10, period_ticks => 100, active_ticks => 101
+            })
+        ),
+        ?assertEqual(WritesBeforeInvalid, writes(apowers_test_transport:operations(Table))),
+        ?assertEqual(
+            {error, {invalid_pwm_clock_divider, gpio1, 0, {1, 256}}},
+            apowers:configure_pwm(Pmic, gpio1, #{
+                clock_divider => 0, period_ticks => 100, active_ticks => 25
+            })
+        ),
+        ?assertEqual(WritesBeforeInvalid, writes(apowers_test_transport:operations(Table))),
+        ?assertEqual(
+            {error, {unsupported_pwm_pin, gpio0}},
+            apowers:configure_pwm(Pmic, gpio0, #{
+                clock_divider => 1, period_ticks => 1, active_ticks => 0
+            })
+        ),
+        ?assertEqual(WritesBeforeInvalid, writes(apowers_test_transport:operations(Table))),
+
+        ?assertEqual(
+            ok,
+            apowers:configure_pwm(Pmic, gpio2, #{
+                clock_divider => 256, period_ticks => 255, active_ticks => 255
+            })
+        ),
+        ?assertMatch(
+            {ok, #{frequency_hz := 34, duty_per_mille := 1000}},
+            apowers:pwm(Pmic, gpio2)
+        ),
+
+        ok = apowers_test_transport:fail_next_writes(Table, 16#34, 16#99, 3),
+        assert_incomplete(
+            pwm,
+            [clock_divider],
+            period_ticks,
+            apowers:configure_pwm(Pmic, gpio1, #{
+                clock_divider => 20, period_ticks => 80, active_ticks => 20
+            })
+        ),
+        ?assertEqual(ok, apowers:configure_gpio(Pmic, gpio1, #{mode => input})),
+        ?assertMatch({ok, #{enabled := false}}, apowers:pwm(Pmic, gpio1))
+    end).
+
+gpio_is_capability_gated_test() ->
+    lists:foreach(
+        fun({Model, Address, Registers}) ->
+            with_pmic(Address, Registers, Model, fun(Pmic, _Table) ->
+                ?assertEqual({error, {unsupported, gpio}}, apowers:gpio(Pmic, gpio0)),
+                ?assertEqual(
+                    {error, {unsupported, pwm}},
+                    apowers:configure_pwm(Pmic, gpio1, #{
+                        clock_divider => 1, period_ticks => 1, active_ticks => 0
+                    })
+                )
+            end)
+        end,
+        [{axp202, 16#35, axp202()}, {axp2101, 16#34, axp2101()}]
+    ).
 
 axp2101_rails_test() ->
     with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->

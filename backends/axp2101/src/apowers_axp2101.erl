@@ -29,6 +29,7 @@
 -define(CHARGE_TARGET, 16#64).
 -define(BATTERY_DETECTION, 16#68).
 -define(CHARGING_LED_CONTROL, 16#69).
+-define(BUTTON_BATTERY_VOLTAGE, 16#6A).
 -define(DCDC_ENABLE, 16#80).
 -define(DCDC_VOLTAGE1, 16#82).
 -define(LDO_ENABLE1, 16#90).
@@ -59,6 +60,7 @@ capabilities() ->
         batfet => #{power_off_on_battery_enabled => true},
         watchdog => watchdog_capabilities(),
         battery_thresholds => battery_threshold_capabilities(),
+        backup_charger => button_battery_charger_capabilities(),
         adc => #{channels => adc_channels()},
         measurements => [battery_voltage, battery_percent, vbus, system_voltage, temperature, ts],
         interrupts => interrupt_events(),
@@ -67,6 +69,7 @@ capabilities() ->
             battery_detection,
             battery_percent,
             battery_thresholds,
+            backup_charger,
             batfet,
             charger,
             charging_led,
@@ -162,10 +165,10 @@ handle_request({configure_timer, _Config}, _Bus, State) ->
     {{error, {unsupported, timer}}, State};
 handle_request(clear_timer_flag, _Bus, State) ->
     {{error, {unsupported, timer}}, State};
-handle_request(backup_charger, _Bus, State) ->
-    {{error, {unsupported, backup_charger}}, State};
-handle_request({configure_backup_charger, _Config}, _Bus, State) ->
-    {{error, {unsupported, backup_charger}}, State};
+handle_request(backup_charger, Bus, State) ->
+    result(backup_charger(Bus), State);
+handle_request({configure_backup_charger, Config}, Bus, State) ->
+    result(configure_backup_charger(Bus, Config), State);
 handle_request(scratch_buffer, _Bus, State) ->
     {{error, {unsupported, scratch_buffer}}, State};
 handle_request({read_scratch_buffer, _Offset, _Length}, _Bus, State) ->
@@ -474,6 +477,86 @@ battery_threshold_capabilities() ->
         shutdown_percent => #{ranges => [{0, 15, 1}]},
         constraint => warning_percent_greater_than_shutdown_percent
     }.
+
+backup_charger(Bus) ->
+    case apowers_bus:read_register(Bus, ?CHARGE_CONTROL) of
+        {ok, Control} ->
+            case apowers_bus:read_register(Bus, ?BUTTON_BATTERY_VOLTAGE) of
+                {ok, Voltage} ->
+                    {ok, #{
+                        enabled => bit(Control, 16#04),
+                        target_mv => 2600 + (Voltage band 16#07) * 100,
+                        raw => #{control => Control, voltage => Voltage}
+                    }};
+                Error ->
+                    Error
+            end;
+        Error ->
+            Error
+    end.
+
+configure_backup_charger(_Bus, Config) when is_map(Config), map_size(Config) =:= 0 ->
+    {error, empty_backup_charger_configuration};
+configure_backup_charger(Bus, Config) when is_map(Config) ->
+    case unknown_keys(Config, [enabled, target_mv]) of
+        [] ->
+            case
+                first_error([
+                    validate_boolean(Config, enabled),
+                    validate_range(Config, target_mv, 2600, 3300, 100)
+                ])
+            of
+                ok -> apply_backup_charger(Bus, Config);
+                Error -> Error
+            end;
+        Unknown ->
+            {error, {unknown_backup_charger_options, Unknown}}
+    end;
+configure_backup_charger(_Bus, Config) ->
+    {error, {invalid_backup_charger_configuration, Config}}.
+
+apply_backup_charger(Bus, Config) ->
+    case apowers_bus:read_register(Bus, ?CHARGE_CONTROL) of
+        {ok, Control} ->
+            case apowers_bus:read_register(Bus, ?BUTTON_BATTERY_VOLTAGE) of
+                {ok, Voltage} ->
+                    WasEnabled = bit(Control, 16#04),
+                    FinalEnabled = maps:get(enabled, Config, WasEnabled),
+                    DisabledControl = Control band bnot 16#04,
+                    FinalControl = DisabledControl bor bool_bits(FinalEnabled, 16#04),
+                    Target = maps:get(target_mv, Config, 2600 + (Voltage band 16#07) * 100),
+                    FinalVoltage = (Voltage band 16#F8) bor ((Target - 2600) div 100),
+                    Actions = backup_charger_actions(
+                        Bus,
+                        Control,
+                        DisabledControl,
+                        FinalControl,
+                        Voltage,
+                        FinalVoltage
+                    ),
+                    apowers_config:execute(backup_charger, Actions);
+                Error ->
+                    Error
+            end;
+        Error ->
+            Error
+    end.
+
+backup_charger_actions(Bus, Control, DisabledControl, FinalControl, Voltage, FinalVoltage) when
+    Voltage =/= FinalVoltage
+->
+    changed_register_actions(Bus, [
+        {charger_disabled, ?CHARGE_CONTROL, Control, DisabledControl},
+        {target_voltage, ?BUTTON_BATTERY_VOLTAGE, Voltage, FinalVoltage},
+        {charger_enabled_state, ?CHARGE_CONTROL, DisabledControl, FinalControl}
+    ]);
+backup_charger_actions(Bus, Control, _DisabledControl, FinalControl, _Voltage, _FinalVoltage) ->
+    changed_register_actions(Bus, [
+        {charger_enabled_state, ?CHARGE_CONTROL, Control, FinalControl}
+    ]).
+
+button_battery_charger_capabilities() ->
+    #{target_mv => #{ranges => [{2600, 3300, 100}]}}.
 
 rails(Bus) ->
     case apowers_bus:read_registers(Bus, ?DCDC_ENABLE, 7) of

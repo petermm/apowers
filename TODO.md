@@ -47,7 +47,8 @@ complete from an in-memory register test alone.
 - [x] Add watchdog enable, feed, timeout, and action configuration.
 - [x] Add reset, standby readback, wakeup, and sleep-disable operations.
 - [x] Add low-battery warning and shutdown thresholds.
-- [ ] Add button-battery charger configuration.
+- [x] Add button-battery charger configuration through the unified backup
+  charger API.
 - [ ] Add charger thermal and VSYS-DPM configuration.
 - [ ] Add DCDC work modes, DVM ramp, discharge, and voltage-fault policy.
 

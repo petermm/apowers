@@ -217,9 +217,12 @@ Use `timeout_minutes => disabled` to stop it; the latched timeout indication is
 reported separately as `expired` and cleared with `clear_timer_flag/1`.
 
 Their backup-battery charger supports 2.5, 3.0, 3.1, and 3.6 V targets and
-50, 100, 200, or 400 microamps. Enable it only for a rechargeable backup cell
-whose chemistry is rated for the configured voltage and current; never charge
-a primary coin cell.
+50, 100, 200, or 400 microamps. AXP2101 exposes its button-battery charger
+through the same API, with 2.6-3.3 V targets in 100 mV steps and no configurable
+current. Query the active model's `backup_charger` capability rather than
+assuming fields are shared. Enable either charger only for a rechargeable
+backup cell whose chemistry is rated for the configured voltage and current;
+never charge a primary coin cell.
 
 AXP192 provides 6 bytes and AXP202 provides 12 bytes of PMIC-retained scratch
 storage. Offset reads and writes are bounds-checked before access. A

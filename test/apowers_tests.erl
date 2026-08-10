@@ -151,6 +151,7 @@ axp2101() ->
         16#64 => 2,
         16#68 => 1,
         16#69 => 16#01,
+        16#6A => 16#03,
         16#80 => 16#05,
         16#81 => 0,
         16#82 => 18,
@@ -1044,6 +1045,47 @@ battery_thresholds_are_capability_gated_test() ->
         [{axp192, 16#34, axp192()}, {axp202, 16#35, axp202()}]
     ).
 
+axp2101_backup_charger_test() ->
+    with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
+        ?assertMatch(
+            {ok, #{target_mv := #{ranges := [{2600, 3300, 100}]}}},
+            apowers:capability(Pmic, backup_charger)
+        ),
+        ?assertEqual(
+            {ok, #{
+                enabled => false,
+                target_mv => 2900,
+                raw => #{control => 16#02, voltage => 16#03}
+            }},
+            apowers:backup_charger(Pmic)
+        ),
+        ?assertEqual(
+            ok,
+            apowers:configure_backup_charger(Pmic, #{enabled => true, target_mv => 3100})
+        ),
+        ?assertEqual(16#06, apowers_test_transport:register(Table, 16#34, 16#18)),
+        ?assertEqual(16#05, apowers_test_transport:register(Table, 16#34, 16#6A)),
+
+        WritesBeforeInvalid = writes(apowers_test_transport:operations(Table)),
+        ?assertEqual(
+            {error, {unknown_backup_charger_options, [current_ua]}},
+            apowers:configure_backup_charger(Pmic, #{current_ua => 100})
+        ),
+        ?assertMatch(
+            {error, {invalid_value, target_mv, 3150, _}},
+            apowers:configure_backup_charger(Pmic, #{target_mv => 3150})
+        ),
+        ?assertEqual(WritesBeforeInvalid, writes(apowers_test_transport:operations(Table))),
+
+        ok = apowers_test_transport:fail_next_writes(Table, 16#34, 16#6A, 3),
+        assert_incomplete(
+            backup_charger,
+            [charger_disabled],
+            target_voltage,
+            apowers:configure_backup_charger(Pmic, #{target_mv => 3200})
+        )
+    end).
+
 axp2101_rails_test() ->
     with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
         {ok, #{rails := Capabilities}} = apowers:capabilities(Pmic),
@@ -1219,9 +1261,7 @@ axp2101_axp19x_only_controls_are_unsupported_test() ->
             {error, {unsupported, timer}},
             apowers:configure_timer(Pmic, #{timeout_minutes => 10})
         ),
-        ?assertEqual(
-            {error, {unsupported, backup_charger}}, apowers:backup_charger(Pmic)
-        )
+        ?assertEqual({error, {unsupported, timer}}, apowers:clear_timer_flag(Pmic))
     end).
 
 unknown_chip_is_non_destructive_test() ->

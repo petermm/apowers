@@ -14,6 +14,7 @@
 -define(CHARGE_CONTROL, 16#18).
 -define(WATCHDOG_CONTROL, 16#19).
 -define(LOW_BATTERY_THRESHOLDS, 16#1A).
+-define(DCDC_VOLTAGE_FAULT_CONTROL, 16#23).
 -define(INPUT_VOLTAGE_LIMIT, 16#15).
 -define(INPUT_CURRENT_LIMIT, 16#16).
 -define(POWER_OFF_ENABLE, 16#22).
@@ -33,6 +34,7 @@
 -define(CHARGING_LED_CONTROL, 16#69).
 -define(BUTTON_BATTERY_VOLTAGE, 16#6A).
 -define(DCDC_ENABLE, 16#80).
+-define(DCDC_WORK_MODE, 16#81).
 -define(DCDC_VOLTAGE1, 16#82).
 -define(LDO_ENABLE1, 16#90).
 -define(LDO_VOLTAGE1, 16#92).
@@ -65,6 +67,7 @@ capabilities() ->
         watchdog => watchdog_capabilities(),
         battery_thresholds => battery_threshold_capabilities(),
         backup_charger => button_battery_charger_capabilities(),
+        dcdc_policy => dcdc_policy_capabilities(),
         adc => #{channels => adc_channels()},
         measurements => [battery_voltage, battery_percent, vbus, system_voltage, temperature, ts],
         interrupts => interrupt_events(),
@@ -77,6 +80,7 @@ capabilities() ->
             batfet,
             charger,
             charging_led,
+            dcdc_policy,
             interrupts,
             output_protection,
             over_temperature_shutdown,
@@ -163,6 +167,10 @@ handle_request(battery_thresholds, Bus, State) ->
     result(battery_thresholds(Bus), State);
 handle_request({configure_battery_thresholds, Config}, Bus, State) ->
     result(configure_battery_thresholds(Bus, Config), State);
+handle_request(dcdc_policy, Bus, State) ->
+    result(dcdc_policy(Bus), State);
+handle_request({configure_dcdc_policy, Config}, Bus, State) ->
+    result(configure_dcdc_policy(Bus, Config), State);
 handle_request(timer, _Bus, State) ->
     {{error, {unsupported, timer}}, State};
 handle_request({configure_timer, _Config}, _Bus, State) ->
@@ -562,18 +570,180 @@ backup_charger_actions(Bus, Control, _DisabledControl, FinalControl, _Voltage, _
 button_battery_charger_capabilities() ->
     #{target_mv => #{ranges => [{2600, 3300, 100}]}}.
 
+dcdc_policy(Bus) ->
+    case read_dcdc_policy_registers(Bus) of
+        {ok, Common, Fault, Dcdc, WorkMode} ->
+            {ok, #{
+                forced_ccm_enabled => bit(Dcdc, 16#40),
+                voltage_ramp_step_nanoseconds =>
+                    case bit(Dcdc, 16#20) of
+                        false -> 15625;
+                        true -> 31250
+                    end,
+                output_discharge_enabled => bit(Common, 16#20),
+                over_voltage_shutdown_enabled => bit(Fault, 16#20),
+                under_voltage_shutdown => under_voltage_shutdown(Fault),
+                under_voltage_debounce_microseconds =>
+                    element((WorkMode band 16#03) + 1, {60, 120, 180, 240}),
+                raw => #{common => Common, fault => Fault, dcdc => Dcdc, work_mode => WorkMode}
+            }};
+        Error ->
+            Error
+    end.
+
+configure_dcdc_policy(_Bus, Config) when is_map(Config), map_size(Config) =:= 0 ->
+    {error, empty_dcdc_policy_configuration};
+configure_dcdc_policy(Bus, Config) when is_map(Config) ->
+    case validate_dcdc_policy(Config) of
+        ok -> apply_dcdc_policy(Bus, Config);
+        Error -> Error
+    end;
+configure_dcdc_policy(_Bus, Config) ->
+    {error, {invalid_dcdc_policy_configuration, Config}}.
+
+validate_dcdc_policy(Config) ->
+    Allowed = [
+        forced_ccm_enabled,
+        voltage_ramp_step_nanoseconds,
+        output_discharge_enabled,
+        over_voltage_shutdown_enabled,
+        under_voltage_shutdown,
+        under_voltage_debounce_microseconds
+    ],
+    case unknown_keys(Config, Allowed) of
+        [] ->
+            first_error([
+                validate_boolean(Config, forced_ccm_enabled),
+                validate_member(Config, voltage_ramp_step_nanoseconds, [15625, 31250]),
+                validate_boolean(Config, output_discharge_enabled),
+                validate_boolean(Config, over_voltage_shutdown_enabled),
+                validate_under_voltage_shutdown(maps:find(under_voltage_shutdown, Config)),
+                validate_member(
+                    Config, under_voltage_debounce_microseconds, [60, 120, 180, 240]
+                )
+            ]);
+        Unknown ->
+            {error, {unknown_dcdc_policy_options, Unknown}}
+    end.
+
+validate_under_voltage_shutdown(error) ->
+    ok;
+validate_under_voltage_shutdown({ok, Config}) when is_map(Config) ->
+    Rails = [dcdc1, dcdc2, dcdc3, dcdc4, dcdc5],
+    case unknown_keys(Config, Rails) of
+        [] ->
+            first_error([validate_boolean(Config, Rail) || Rail <- Rails]);
+        Unknown ->
+            {error, {unknown_dcdc_under_voltage_rails, Unknown}}
+    end;
+validate_under_voltage_shutdown({ok, Config}) ->
+    {error, {invalid_dcdc_under_voltage_configuration, Config}}.
+
+apply_dcdc_policy(Bus, Config) ->
+    case read_dcdc_policy_registers(Bus) of
+        {ok, Common, Fault, Dcdc, WorkMode} ->
+            NewCommon = boolean_register(Common, Config, output_discharge_enabled, 16#20),
+            NewFault = under_voltage_fault_register(
+                boolean_register(Fault, Config, over_voltage_shutdown_enabled, 16#20), Config
+            ),
+            NewDcdc0 = boolean_register(Dcdc, Config, forced_ccm_enabled, 16#40),
+            NewDcdc =
+                case maps:find(voltage_ramp_step_nanoseconds, Config) of
+                    error -> NewDcdc0;
+                    {ok, 15625} -> NewDcdc0 band bnot 16#20;
+                    {ok, 31250} -> NewDcdc0 bor 16#20
+                end,
+            NewWorkMode =
+                case maps:find(under_voltage_debounce_microseconds, Config) of
+                    error -> WorkMode;
+                    {ok, Microseconds} -> (WorkMode band 16#FC) bor ((Microseconds div 60) - 1)
+                end,
+            Actions = changed_register_actions(Bus, [
+                {output_discharge, ?COMMON_CONFIG, Common, NewCommon},
+                {voltage_fault, ?DCDC_VOLTAGE_FAULT_CONTROL, Fault, NewFault},
+                {dcdc_control, ?DCDC_ENABLE, Dcdc, NewDcdc},
+                {under_voltage_debounce, ?DCDC_WORK_MODE, WorkMode, NewWorkMode}
+            ]),
+            apowers_config:execute(dcdc_policy, Actions);
+        Error ->
+            Error
+    end.
+
+read_dcdc_policy_registers(Bus) ->
+    case apowers_bus:read_register(Bus, ?COMMON_CONFIG) of
+        {ok, Common} ->
+            case apowers_bus:read_register(Bus, ?DCDC_VOLTAGE_FAULT_CONTROL) of
+                {ok, Fault} ->
+                    case apowers_bus:read_registers(Bus, ?DCDC_ENABLE, 2) of
+                        {ok, <<Dcdc:8, WorkMode:8>>} ->
+                            {ok, Common, Fault, Dcdc, WorkMode};
+                        Error ->
+                            Error
+                    end;
+                Error ->
+                    Error
+            end;
+        Error ->
+            Error
+    end.
+
+boolean_register(Old, Config, Key, Mask) ->
+    case maps:find(Key, Config) of
+        error -> Old;
+        {ok, Enabled} -> (Old band bnot Mask) bor bool_bits(Enabled, Mask)
+    end.
+
+under_voltage_fault_register(Fault, Config) ->
+    case maps:find(under_voltage_shutdown, Config) of
+        error ->
+            Fault;
+        {ok, Rails} ->
+            lists:foldl(
+                fun({Rail, Bit}, Value) -> boolean_register(Value, Rails, Rail, 1 bsl Bit) end,
+                Fault,
+                [{dcdc1, 0}, {dcdc2, 1}, {dcdc3, 2}, {dcdc4, 3}, {dcdc5, 4}]
+            )
+    end.
+
+under_voltage_shutdown(Fault) ->
+    #{
+        dcdc1 => bit(Fault, 16#01),
+        dcdc2 => bit(Fault, 16#02),
+        dcdc3 => bit(Fault, 16#04),
+        dcdc4 => bit(Fault, 16#08),
+        dcdc5 => bit(Fault, 16#10)
+    }.
+
+dcdc_policy_capabilities() ->
+    #{
+        forced_ccm_enabled => true,
+        voltage_ramp_step_nanoseconds => [15625, 31250],
+        output_discharge_enabled => true,
+        over_voltage_shutdown_enabled => true,
+        under_voltage_shutdown_rails => [dcdc1, dcdc2, dcdc3, dcdc4, dcdc5],
+        under_voltage_debounce_microseconds => [60, 120, 180, 240]
+    }.
+
 rails(Bus) ->
     case apowers_bus:read_registers(Bus, ?DCDC_ENABLE, 7) of
-        {ok, <<DcEnable:8, _Pwm:8, Dc1:8, Dc2:8, Dc3:8, Dc4:8, Dc5:8>>} ->
+        {ok, <<DcEnable:8, WorkModes:8, Dc1:8, Dc2:8, Dc3:8, Dc4:8, Dc5:8>>} ->
             case apowers_bus:read_registers(Bus, ?LDO_ENABLE1, 11) of
                 {ok,
                     <<LdoEnable1:8, LdoEnable2:8, Aldo1:8, Aldo2:8, Aldo3:8, Aldo4:8, Bldo1:8,
                         Bldo2:8, Cpu:8, Dldo1:8, Dldo2:8>>} ->
                     {ok, #{
-                        dcdc1 => rail_value(DcEnable, 0, decode_dcdc1(Dc1)),
-                        dcdc2 => rail_value(DcEnable, 1, decode_dcdc2(Dc2)),
-                        dcdc3 => rail_value(DcEnable, 2, decode_dcdc3(Dc3)),
-                        dcdc4 => rail_value(DcEnable, 3, decode_dcdc4(Dc4)),
+                        dcdc1 => dcdc_value(DcEnable, 0, decode_dcdc1(Dc1), WorkModes, 2),
+                        dcdc2 => (dcdc_value(
+                            DcEnable, 1, decode_dcdc2(Dc2), WorkModes, 3
+                        ))#{
+                            voltage_ramp => #{enabled => bit(Dc2, 16#80)}
+                        },
+                        dcdc3 => (dcdc_value(
+                            DcEnable, 2, decode_dcdc3(Dc3), WorkModes, 4
+                        ))#{
+                            voltage_ramp => #{enabled => bit(Dc3, 16#80)}
+                        },
+                        dcdc4 => dcdc_value(DcEnable, 3, decode_dcdc4(Dc4), WorkModes, 5),
                         dcdc5 => rail_value(DcEnable, 4, decode_dcdc5(Dc5)),
                         aldo1 => rail_value(LdoEnable1, 0, decode_ldo(Aldo1, 500, 100)),
                         aldo2 => rail_value(LdoEnable1, 1, decode_ldo(Aldo2, 500, 100)),
@@ -595,6 +765,15 @@ rails(Bus) ->
 rail_value(EnableRegister, Bit, Millivolts) ->
     #{enabled => bit(EnableRegister, 1 bsl Bit), voltage_mv => Millivolts}.
 
+dcdc_value(EnableRegister, Bit, Millivolts, WorkModes, WorkModeBit) ->
+    (rail_value(EnableRegister, Bit, Millivolts))#{
+        work_mode =>
+            case bit(WorkModes, 1 bsl WorkModeBit) of
+                true -> pwm;
+                false -> automatic
+            end
+    }.
+
 configure_rails(Bus, Config) ->
     case apowers_rail:plan(Config, rail_capabilities()) of
         {ok, Actions} -> apply_rail_actions(Bus, Actions);
@@ -609,8 +788,46 @@ apply_rail_actions(Bus, Actions) ->
 
 apply_rail_action(Bus, {enabled, Rail, Enabled}) ->
     set_rail_enabled(Bus, Rail, Enabled);
+apply_rail_action(Bus, {work_mode, Rail, WorkMode}) ->
+    set_rail_work_mode(Bus, Rail, WorkMode);
+apply_rail_action(Bus, {voltage_ramp, Rail, Config}) ->
+    set_rail_voltage_ramp(Bus, Rail, Config);
 apply_rail_action(Bus, {voltage_mv, Rail, Millivolts}) ->
     set_rail_voltage(Bus, Rail, Millivolts).
+
+set_rail_work_mode(Bus, Rail, WorkMode) ->
+    case dcdc_work_mode_mask(Rail) of
+        {ok, Mask} ->
+            Bits =
+                case WorkMode of
+                    automatic -> 0;
+                    pwm -> Mask
+                end,
+            apowers_bus:update_register(Bus, ?DCDC_WORK_MODE, Mask, Bits);
+        error ->
+            {error, {unsupported, {rail_work_mode, Rail}}}
+    end.
+
+dcdc_work_mode_mask(dcdc1) -> {ok, 16#04};
+dcdc_work_mode_mask(dcdc2) -> {ok, 16#08};
+dcdc_work_mode_mask(dcdc3) -> {ok, 16#10};
+dcdc_work_mode_mask(dcdc4) -> {ok, 16#20};
+dcdc_work_mode_mask(_Rail) -> error.
+
+set_rail_voltage_ramp(Bus, dcdc2, Config) ->
+    set_rail_voltage_ramp_register(Bus, ?DCDC_VOLTAGE1 + 1, Config);
+set_rail_voltage_ramp(Bus, dcdc3, Config) ->
+    set_rail_voltage_ramp_register(Bus, ?DCDC_VOLTAGE1 + 2, Config);
+set_rail_voltage_ramp(_Bus, Rail, _Config) ->
+    {error, {unsupported, {voltage_ramp, Rail}}}.
+
+set_rail_voltage_ramp_register(Bus, Register, Config) ->
+    case maps:find(enabled, Config) of
+        {ok, Enabled} ->
+            apowers_bus:update_register(Bus, Register, 16#80, bool_bits(Enabled, 16#80));
+        error ->
+            ok
+    end.
 
 set_rail_enabled(Bus, Rail, Enabled) ->
     case rail_enable_spec(Rail) of
@@ -1417,10 +1634,16 @@ irq(Index, Mask) -> {ok, Index, Mask}.
 
 rail_capabilities() ->
     #{
-        dcdc1 => rail([{1500, 3400, 100}]),
-        dcdc2 => rail([{500, 1200, 10}, {1220, 1540, 20}]),
-        dcdc3 => rail([{500, 1200, 10}, {1220, 1540, 20}, {1600, 3400, 100}]),
-        dcdc4 => rail([{500, 1200, 10}, {1220, 1840, 20}]),
+        dcdc1 => dcdc([{1500, 3400, 100}]),
+        dcdc2 => (dcdc([{500, 1200, 10}, {1220, 1540, 20}]))#{
+            voltage_ramp => #{enabled => true}
+        },
+        dcdc3 => (dcdc([
+            {500, 1200, 10}, {1220, 1540, 20}, {1600, 3400, 100}
+        ]))#{
+            voltage_ramp => #{enabled => true}
+        },
+        dcdc4 => dcdc([{500, 1200, 10}, {1220, 1840, 20}]),
         dcdc5 => #{
             configurable => true, voltage_mv => #{values => [1200], ranges => [{1400, 3700, 100}]}
         },
@@ -1435,6 +1658,7 @@ rail_capabilities() ->
         dldo2 => rail([{500, 3400, 100}])
     }.
 rail(Ranges) -> #{configurable => true, voltage_mv => #{ranges => Ranges}}.
+dcdc(Ranges) -> (rail(Ranges))#{work_modes => [automatic, pwm]}.
 
 validate_boolean(Config, Key) ->
     case maps:find(Key, Config) of

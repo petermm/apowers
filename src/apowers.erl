@@ -49,6 +49,8 @@
     feed_watchdog/1,
     battery_thresholds/1,
     configure_battery_thresholds/2,
+    dcdc_policy/1,
+    configure_dcdc_policy/2,
     gpio/2,
     configure_gpio/3,
     set_gpio_output/3,
@@ -247,6 +249,12 @@ battery_thresholds(Device) -> call(Device, battery_thresholds).
 configure_battery_thresholds(Device, Config) ->
     call(Device, {configure_battery_thresholds, Config}).
 
+-spec dcdc_policy(device()) -> {ok, map()} | {error, term()}.
+dcdc_policy(Device) -> call(Device, dcdc_policy).
+
+-spec configure_dcdc_policy(device(), map()) -> ok | {error, term()}.
+configure_dcdc_policy(Device, Config) -> call(Device, {configure_dcdc_policy, Config}).
+
 -spec gpio(device(), gpio_pin()) -> {ok, map()} | {error, term()}.
 gpio(Device, Pin) -> call(Device, {gpio, Pin}).
 
@@ -401,6 +409,10 @@ handle_call(battery_thresholds = Request, _From, State) ->
     dispatch_if_capable(battery_thresholds, Request, State);
 handle_call({configure_battery_thresholds, _Config} = Request, _From, State) ->
     dispatch_if_capable(battery_thresholds, Request, State);
+handle_call(dcdc_policy = Request, _From, State) ->
+    dispatch_if_capable(dcdc_policy, Request, State);
+handle_call({configure_dcdc_policy, _Config} = Request, _From, State) ->
+    dispatch_if_capable(dcdc_policy, Request, State);
 handle_call(reset = Request, _From, State) ->
     dispatch_if_feature(reset, Request, State);
 handle_call(wakeup = Request, _From, State) ->

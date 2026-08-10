@@ -126,6 +126,7 @@ axp2101() ->
         16#19 => 16#06,
         16#1A => 16#A1,
         16#22 => 16#04,
+        16#23 => 16#3F,
         16#24 => 16#04,
         16#26 => 0,
         16#27 => 16#26,
@@ -1092,19 +1093,127 @@ axp2101_rails_test() ->
     with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
         {ok, #{rails := Capabilities}} = apowers:capabilities(Pmic),
         ?assertEqual(14, map_size(Capabilities)),
+        ?assertMatch(
+            #{dcdc1 := #{work_modes := [automatic, pwm]}, dcdc2 := #{voltage_ramp := _}},
+            Capabilities
+        ),
         ?assertEqual(
             ok,
             apowers:configure_rails(Pmic, #{
-                dcdc2 => #{enabled => true, voltage_mv => 1220},
+                dcdc2 => #{
+                    enabled => true,
+                    voltage_mv => 1220,
+                    work_mode => pwm,
+                    voltage_ramp => #{enabled => true}
+                },
                 dcdc3 => #{enabled => true, voltage_mv => 3300},
                 dcdc5 => #{enabled => true, voltage_mv => 1200},
                 aldo2 => #{enabled => true, voltage_mv => 3300}
             })
         ),
         ?assertEqual(71, apowers_test_transport:register(Table, 16#34, 16#83) band 16#7F),
+        ?assertEqual(16#80, apowers_test_transport:register(Table, 16#34, 16#83) band 16#80),
+        ?assertEqual(16#08, apowers_test_transport:register(Table, 16#34, 16#81) band 16#08),
         ?assertEqual(105, apowers_test_transport:register(Table, 16#34, 16#84) band 16#7F),
-        ?assertEqual(16#19, apowers_test_transport:register(Table, 16#34, 16#86) band 16#1F)
+        ?assertEqual(16#19, apowers_test_transport:register(Table, 16#34, 16#86) band 16#1F),
+        ?assertMatch(
+            {ok, #{work_mode := pwm, voltage_ramp := #{enabled := true}}},
+            apowers:rail(Pmic, dcdc2)
+        ),
+        WritesBeforeInvalid = writes(apowers_test_transport:operations(Table)),
+        ?assertMatch(
+            {error, {unknown_rail_options, dcdc4, [voltage_ramp]}},
+            apowers:configure_rails(Pmic, #{dcdc4 => #{voltage_ramp => #{enabled => true}}})
+        ),
+        ?assertEqual(WritesBeforeInvalid, writes(apowers_test_transport:operations(Table)))
     end).
+
+axp2101_dcdc_policy_test() ->
+    with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
+        ?assertMatch(
+            {ok, #{
+                forced_ccm_enabled := false,
+                voltage_ramp_step_nanoseconds := 15625,
+                output_discharge_enabled := false,
+                over_voltage_shutdown_enabled := true,
+                under_voltage_shutdown := #{
+                    dcdc1 := true,
+                    dcdc2 := true,
+                    dcdc3 := true,
+                    dcdc4 := true,
+                    dcdc5 := true
+                },
+                under_voltage_debounce_microseconds := 60
+            }},
+            apowers:dcdc_policy(Pmic)
+        ),
+        ?assertEqual(
+            ok,
+            apowers:configure_dcdc_policy(Pmic, #{
+                forced_ccm_enabled => true,
+                voltage_ramp_step_nanoseconds => 31250,
+                output_discharge_enabled => true,
+                over_voltage_shutdown_enabled => false,
+                under_voltage_shutdown => #{dcdc3 => false},
+                under_voltage_debounce_microseconds => 240
+            })
+        ),
+        ?assertEqual(16#20, apowers_test_transport:register(Table, 16#34, 16#10)),
+        ?assertEqual(16#1B, apowers_test_transport:register(Table, 16#34, 16#23)),
+        ?assertEqual(16#65, apowers_test_transport:register(Table, 16#34, 16#80)),
+        ?assertEqual(16#03, apowers_test_transport:register(Table, 16#34, 16#81)),
+        ?assertMatch(
+            {ok, #{
+                forced_ccm_enabled := true,
+                voltage_ramp_step_nanoseconds := 31250,
+                output_discharge_enabled := true,
+                over_voltage_shutdown_enabled := false,
+                under_voltage_shutdown := #{dcdc3 := false},
+                under_voltage_debounce_microseconds := 240
+            }},
+            apowers:dcdc_policy(Pmic)
+        ),
+
+        WritesBeforeInvalid = writes(apowers_test_transport:operations(Table)),
+        ?assertEqual(
+            {error, {unknown_dcdc_under_voltage_rails, [ldo2]}},
+            apowers:configure_dcdc_policy(Pmic, #{
+                under_voltage_shutdown => #{ldo2 => true}
+            })
+        ),
+        ?assertMatch(
+            {error, {invalid_value, voltage_ramp_step_nanoseconds, 20000, _}},
+            apowers:configure_dcdc_policy(Pmic, #{voltage_ramp_step_nanoseconds => 20000})
+        ),
+        ?assertEqual(WritesBeforeInvalid, writes(apowers_test_transport:operations(Table))),
+
+        ok = apowers_test_transport:fail_next_writes(Table, 16#34, 16#23, 3),
+        assert_incomplete(
+            dcdc_policy,
+            [output_discharge],
+            voltage_fault,
+            apowers:configure_dcdc_policy(Pmic, #{
+                output_discharge_enabled => false,
+                over_voltage_shutdown_enabled => true
+            })
+        )
+    end).
+
+dcdc_policy_is_capability_gated_test() ->
+    lists:foreach(
+        fun({Model, Address, Registers}) ->
+            with_pmic(Address, Registers, Model, fun(Pmic, _Table) ->
+                ?assertEqual(
+                    {error, {unsupported, dcdc_policy}}, apowers:dcdc_policy(Pmic)
+                ),
+                ?assertEqual(
+                    {error, {unsupported, dcdc_policy}},
+                    apowers:configure_dcdc_policy(Pmic, #{forced_ccm_enabled => true})
+                )
+            end)
+        end,
+        [{axp192, 16#34, axp192()}, {axp202, 16#35, axp202()}]
+    ).
 
 axp2101_charger_and_vbus_test() ->
     with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->

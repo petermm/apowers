@@ -148,6 +148,7 @@ end.
 | BATFET | `batfet/1` | `configure_batfet/2` |
 | Watchdog | `watchdog/1` | `configure_watchdog/2`, `feed_watchdog/1` |
 | Battery thresholds | `battery_thresholds/1` | `configure_battery_thresholds/2` |
+| DCDC policy | `dcdc_policy/1` | `configure_dcdc_policy/2` |
 | GPIO | `gpio/2`, `gpio_adc/2` | `configure_gpio/3`, `set_gpio_output/3` |
 | PWM | `pwm/2` | `configure_pwm/3` |
 | Scratch buffer | `scratch_buffer/1`, `read_scratch_buffer/3` | `write_scratch_buffer/3` |
@@ -193,10 +194,35 @@ ok = apowers:configure_rails(Pmic, #{
 ```
 
 DCDC rails that advertise `work_modes` accept `work_mode => automatic | pwm`.
-AXP192 DCDC2 also exposes a nested `voltage_ramp` configuration with
-`enabled` and an exact `microvolts_per_microsecond` value from its capability.
-AXP202 does not advertise voltage-ramp control because XPowersLib leaves that
-path unimplemented for the device.
+This covers AXP192 DCDC1-3, AXP202 DCDC2-3, and AXP2101 DCDC1-4. AXP192 DCDC2
+also exposes a nested `voltage_ramp` configuration with `enabled` and an exact
+`microvolts_per_microsecond` value from its capability. AXP2101 DCDC2 and
+DCDC3 expose the same nested configuration with `enabled`; their shared ramp
+step is selected through the global DCDC policy. AXP202 does not advertise
+voltage-ramp control because XPowersLib leaves that path unimplemented for the
+device.
+
+AXP2101 exposes global converter behavior through `dcdc_policy/1` and
+`configure_dcdc_policy/2`. Its capability advertises the exact allowed values
+for the DVM ramp step and under-voltage debounce time. The policy also controls
+forced continuous-conduction mode, global output discharge, high-voltage
+shutdown, and the 85% under-voltage shutdown for each DCDC rail:
+
+```erlang
+ok = apowers:configure_dcdc_policy(Pmic, #{
+    voltage_ramp_step_nanoseconds => 15625,
+    output_discharge_enabled => true,
+    over_voltage_shutdown_enabled => true,
+    under_voltage_shutdown => #{dcdc1 => true, dcdc3 => true},
+    under_voltage_debounce_microseconds => 120
+}).
+```
+
+Output discharge applies to the DCDC, LDO, and switch outputs as a group.
+Voltage-fault shutdown settings can power the PMIC off; validate them on the
+target board before enabling them in a product. A multi-register policy update
+reports `configuration_incomplete` if transport failure leaves only part of it
+applied.
 
 Charger changes are validated and applied with charging temporarily disabled.
 The AXP192/AXP202 4.36 V target and AXP2101 4.35/4.40 V targets require

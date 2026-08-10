@@ -50,7 +50,7 @@ complete from an in-memory register test alone.
 - [x] Add button-battery charger configuration through the unified backup
   charger API.
 - [x] Add charger thermal and VSYS-DPM configuration.
-- [ ] Add DCDC work modes, DVM ramp, discharge, and voltage-fault policy.
+- [x] Add DCDC work modes, DVM ramp, discharge, and voltage-fault policy.
 
 ## P2 - advanced AXP2101 support
 

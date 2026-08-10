@@ -29,6 +29,8 @@
 - Add AXP2101 low-battery warning and shutdown percentage thresholds.
 - Extend the unified backup-charger API to the AXP2101 button-battery charger.
 - Add AXP2101 charger thermal-regulation and VSYS-DPM configuration.
+- Add AXP2101 DCDC work modes, DVM ramp enable and step selection, global output
+  discharge, and over/under-voltage shutdown policy.
 
 ## 0.1.0
 

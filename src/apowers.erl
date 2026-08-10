@@ -35,6 +35,8 @@
     configure_power/2,
     power_key_policy/1,
     configure_power_key/2,
+    charging_led/1,
+    configure_charging_led/2,
     coulomb_counter/1,
     set_coulomb_counter_state/2,
     clear_coulomb_counter/1,
@@ -173,6 +175,12 @@ power_key_policy(Device) -> call(Device, power_key_policy).
 
 -spec configure_power_key(device(), map()) -> ok | {error, term()}.
 configure_power_key(Device, Config) -> call(Device, {configure_power_key, Config}).
+
+-spec charging_led(device()) -> {ok, map()} | {error, term()}.
+charging_led(Device) -> call(Device, charging_led).
+
+-spec configure_charging_led(device(), map()) -> ok | {error, term()}.
+configure_charging_led(Device, Config) -> call(Device, {configure_charging_led, Config}).
 
 -spec coulomb_counter(device()) -> {ok, map()} | {error, term()}.
 coulomb_counter(Device) -> call(Device, coulomb_counter).

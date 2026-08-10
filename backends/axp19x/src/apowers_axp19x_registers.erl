@@ -23,6 +23,8 @@
     configure_power/2,
     power_key_policy/1,
     configure_power_key/2,
+    charging_led/1,
+    configure_charging_led/2,
     initial_coulomb_state/1,
     coulomb_counter/1,
     set_coulomb_counter_state/2,
@@ -991,6 +993,54 @@ long_press_irq_ms(Register) -> 1000 + ((Register band 16#30) bsr 4) * 500.
 power_on_press_bits(Milliseconds) -> value_index(Milliseconds, power_on_press_values()) bsl 6.
 power_off_press_bits(Milliseconds) -> value_index(Milliseconds, power_off_press_values()).
 long_press_irq_bits(Milliseconds) -> value_index(Milliseconds, long_press_irq_values()) bsl 4.
+
+charging_led(Bus) ->
+    case read_register(Bus, ?POWER_OFF_CONTROL) of
+        {ok, Register} -> {ok, #{mode => charging_led_mode(Register), raw => Register}};
+        Error -> Error
+    end.
+
+configure_charging_led(Bus, Config) when is_map(Config) ->
+    case unknown_keys(Config, [mode]) of
+        [] ->
+            case validate_member(Config, mode, charging_led_modes()) of
+                ok ->
+                    case maps:find(mode, Config) of
+                        error ->
+                            ok;
+                        {ok, Mode} ->
+                            case read_register(Bus, ?POWER_OFF_CONTROL) of
+                                {ok, Old} ->
+                                    write_if_changed(
+                                        Bus,
+                                        ?POWER_OFF_CONTROL,
+                                        Old,
+                                        charging_led_register(Old, Mode)
+                                    );
+                                Error ->
+                                    Error
+                            end
+                    end;
+                Error ->
+                    Error
+            end;
+        Unknown ->
+            {error, {unknown_charging_led_options, Unknown}}
+    end;
+configure_charging_led(_Bus, Config) ->
+    {error, {invalid_charging_led_configuration, Config}}.
+
+charging_led_mode(Register) when (Register band 16#08) =:= 0 -> charger;
+charging_led_mode(Register) ->
+    element(((Register band 16#30) bsr 4) + 1, {off, blink_1hz, blink_4hz, on}).
+
+charging_led_register(Old, charger) ->
+    Old band (bnot 16#08);
+charging_led_register(Old, Mode) ->
+    ModeBits = value_index(Mode, [off, blink_1hz, blink_4hz, on]) bsl 4,
+    (Old band 16#C7) bor 16#08 bor ModeBits.
+
+charging_led_modes() -> [charger, off, blink_1hz, blink_4hz, on].
 
 value_index(Value, Values) -> value_index(Value, Values, 0).
 value_index(Value, [Value | _Rest], Index) -> Index;

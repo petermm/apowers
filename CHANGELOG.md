@@ -11,6 +11,7 @@
 - Standardize partial-write errors for rail, charger, ADC, and power-policy
   configuration.
 - Add a capability-driven power-key timing and long-press policy API.
+- Add unified charging-LED automatic and manual modes.
 
 ## 0.1.0
 

@@ -25,6 +25,7 @@
 -define(TERMINATION_CURRENT, 16#63).
 -define(CHARGE_TARGET, 16#64).
 -define(BATTERY_DETECTION, 16#68).
+-define(CHARGING_LED_CONTROL, 16#69).
 -define(DCDC_ENABLE, 16#80).
 -define(DCDC_VOLTAGE1, 16#82).
 -define(LDO_ENABLE1, 16#90).
@@ -51,6 +52,7 @@ capabilities() ->
             voltage_limit_mv => #{ranges => [{3880, 5080, 80}]}
         },
         power_key => power_key_capabilities(),
+        charging_led => #{modes => charging_led_modes()},
         adc => #{channels => adc_channels()},
         measurements => [battery_voltage, battery_percent, vbus, system_voltage, temperature, ts],
         interrupts => interrupt_events(),
@@ -59,6 +61,7 @@ capabilities() ->
             battery_detection,
             battery_percent,
             charger,
+            charging_led,
             interrupts,
             output_protection,
             over_temperature_shutdown,
@@ -123,6 +126,10 @@ handle_request(power_key_policy, Bus, State) ->
     result(power_key_policy(Bus), State);
 handle_request({configure_power_key, Config}, Bus, State) ->
     result(configure_power_key(Bus, Config), State);
+handle_request(charging_led, Bus, State) ->
+    result(charging_led(Bus), State);
+handle_request({configure_charging_led, Config}, Bus, State) ->
+    result(configure_charging_led(Bus, Config), State);
 handle_request(coulomb_counter, _Bus, State) ->
     {{error, {unsupported, coulomb_counter}}, State};
 handle_request({set_coulomb_counter_state, _CounterState}, _Bus, State) ->
@@ -845,6 +852,57 @@ long_press_irq_ms(Register) -> 1000 + ((Register band 16#30) bsr 4) * 500.
 power_on_press_values() -> [128, 512, 1000, 2000].
 power_off_press_values() -> [4000, 6000, 8000, 10000].
 long_press_irq_values() -> [1000, 1500, 2000, 2500].
+
+charging_led(Bus) ->
+    case apowers_bus:read_register(Bus, ?CHARGING_LED_CONTROL) of
+        {ok, Register} -> {ok, #{mode => charging_led_mode(Register), raw => Register}};
+        Error -> Error
+    end.
+
+configure_charging_led(Bus, Config) when is_map(Config) ->
+    case unknown_keys(Config, [mode]) of
+        [] ->
+            case validate_member(Config, mode, charging_led_modes()) of
+                ok ->
+                    case maps:find(mode, Config) of
+                        error ->
+                            ok;
+                        {ok, Mode} ->
+                            case apowers_bus:read_register(Bus, ?CHARGING_LED_CONTROL) of
+                                {ok, Old} ->
+                                    New = charging_led_register(Old, Mode),
+                                    case New =:= Old of
+                                        true ->
+                                            ok;
+                                        false ->
+                                            apowers_bus:write_register(
+                                                Bus, ?CHARGING_LED_CONTROL, New
+                                            )
+                                    end;
+                                Error ->
+                                    Error
+                            end
+                    end;
+                Error ->
+                    Error
+            end;
+        Unknown ->
+            {error, {unknown_charging_led_options, Unknown}}
+    end;
+configure_charging_led(_Bus, Config) ->
+    {error, {invalid_charging_led_configuration, Config}}.
+
+charging_led_mode(Register) when (Register band 16#04) =:= 0 -> charger;
+charging_led_mode(Register) ->
+    element(((Register band 16#30) bsr 4) + 1, {off, blink_1hz, blink_4hz, on}).
+
+charging_led_register(Old, charger) ->
+    (Old band 16#F9) bor 16#01;
+charging_led_register(Old, Mode) ->
+    ModeBits = value_index(Mode, [off, blink_1hz, blink_4hz, on]) bsl 4,
+    (Old band 16#C8) bor 16#05 bor ModeBits.
+
+charging_led_modes() -> [charger, off, blink_1hz, blink_4hz, on].
 
 value_index(Value, Values) -> value_index(Value, Values, 0).
 value_index(Value, [Value | _Rest], Index) -> Index;

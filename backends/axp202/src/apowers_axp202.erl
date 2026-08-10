@@ -42,6 +42,7 @@ capabilities() ->
             voltage_limit_mv => #{ranges => [{4000, 4700, 100}]}
         },
         power_key => power_key_capabilities(),
+        charging_led => #{modes => charging_led_modes()},
         adc => #{sample_rate_hz => [25, 50, 100, 200], channels => adc_channels()},
         measurements => [
             acin, vbus, battery_voltage, battery_current, system_voltage, ts, temperature
@@ -51,6 +52,7 @@ capabilities() ->
             adc,
             battery_detection,
             charger,
+            charging_led,
             coulomb_counter,
             interrupts,
             ldo3_vbus_passthrough,
@@ -121,6 +123,10 @@ handle_request(power_key_policy, Bus, State) ->
     result(apowers_axp19x_registers:power_key_policy(Bus), State);
 handle_request({configure_power_key, Config}, Bus, State) ->
     result(apowers_axp19x_registers:configure_power_key(Bus, Config), State);
+handle_request(charging_led, Bus, State) ->
+    result(apowers_axp19x_registers:charging_led(Bus), State);
+handle_request({configure_charging_led, Config}, Bus, State) ->
+    result(apowers_axp19x_registers:configure_charging_led(Bus, Config), State);
 handle_request(coulomb_counter, Bus, State) ->
     case apowers_axp19x_registers:coulomb_counter(Bus) of
         {ok, Counter} -> {{ok, Counter#{state => maps:get(coulomb_state, State)}}, State};
@@ -285,6 +291,8 @@ power_key_capabilities() ->
         long_press_irq_ms => [1000, 1500, 2000, 2500],
         long_press_power_off_enabled => true
     }.
+
+charging_led_modes() -> [charger, off, blink_1hz, blink_4hz, on].
 
 ldo4_values() ->
     [

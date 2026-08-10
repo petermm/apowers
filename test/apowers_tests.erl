@@ -100,6 +100,7 @@ axp2101() ->
         16#63 => 16#11,
         16#64 => 2,
         16#68 => 1,
+        16#69 => 16#01,
         16#80 => 16#05,
         16#81 => 0,
         16#82 => 18,
@@ -423,6 +424,27 @@ axp19x_power_key_policy_test() ->
         [{16#34, axp192(), axp192}, {16#35, axp202(), axp202}]
     ).
 
+axp19x_charging_led_test() ->
+    lists:foreach(
+        fun({Address, Registers, Model}) ->
+            with_pmic(Address, Registers, Model, fun(Pmic, Table) ->
+                ?assertEqual(
+                    {ok, #{modes => [charger, off, blink_1hz, blink_4hz, on]}},
+                    apowers:capability(Pmic, charging_led)
+                ),
+                ?assertMatch({ok, #{mode := charger}}, apowers:charging_led(Pmic)),
+                ?assertEqual(
+                    ok, apowers:configure_charging_led(Pmic, #{mode => blink_4hz})
+                ),
+                ?assertEqual(16#6E, apowers_test_transport:register(Table, Address, 16#32)),
+                ?assertMatch({ok, #{mode := blink_4hz}}, apowers:charging_led(Pmic)),
+                ?assertEqual(ok, apowers:configure_charging_led(Pmic, #{mode => charger})),
+                ?assertEqual(16#66, apowers_test_transport:register(Table, Address, 16#32))
+            end)
+        end,
+        [{16#34, axp192(), axp192}, {16#35, axp202(), axp202}]
+    ).
+
 axp2101_rails_test() ->
     with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
         {ok, #{rails := Capabilities}} = apowers:capabilities(Pmic),
@@ -573,6 +595,22 @@ axp2101_power_key_policy_test() ->
             {error, {unknown_power_key_options, [long_press_power_off_enabled]}},
             apowers:configure_power_key(Pmic, #{long_press_power_off_enabled => false})
         )
+    end).
+
+axp2101_charging_led_test() ->
+    with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->
+        ?assertMatch({ok, #{mode := charger}}, apowers:charging_led(Pmic)),
+        ?assertEqual(ok, apowers:configure_charging_led(Pmic, #{mode => on})),
+        ?assertEqual(16#35, apowers_test_transport:register(Table, 16#34, 16#69)),
+        ?assertMatch({ok, #{mode := on}}, apowers:charging_led(Pmic)),
+        ?assertEqual(ok, apowers:configure_charging_led(Pmic, #{mode => charger})),
+        ?assertEqual(16#31, apowers_test_transport:register(Table, 16#34, 16#69)),
+        WritesBeforeInvalid = writes(apowers_test_transport:operations(Table)),
+        ?assertMatch(
+            {error, {invalid_value, mode, pulse, _}},
+            apowers:configure_charging_led(Pmic, #{mode => pulse})
+        ),
+        ?assertEqual(WritesBeforeInvalid, writes(apowers_test_transport:operations(Table)))
     end).
 
 unknown_chip_is_non_destructive_test() ->

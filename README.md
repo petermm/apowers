@@ -142,6 +142,7 @@ end.
 | ADC | `adc/1`, `measurements/1`, `measurement/2` | `configure_adc/2` |
 | Power policy | `power_config/1` | `configure_power/2`, `sleep/1`, `shutdown/1` |
 | Power key | `power_key_policy/1` | `configure_power_key/2` |
+| Charging LED | `charging_led/1` | `configure_charging_led/2` |
 | Charge counter | `coulomb_counter/1` | `set_coulomb_counter_state/2`, `clear_coulomb_counter/1` |
 | Interrupts | `interrupt_status/1` | `enable_interrupts/2`, `disable_interrupts/2`, `clear_interrupts/1` |
 
@@ -192,6 +193,10 @@ Power-key timing is expressed in milliseconds and must be selected from the
 active model's `power_key` capability. AXP192 and AXP202 additionally expose
 `long_press_power_off_enabled`; AXP2101 does not advertise or accept that
 option.
+
+The charging LED uses the common modes `charger`, `off`, `blink_1hz`,
+`blink_4hz`, and `on`. In `charger` mode the PMIC controls the indicator from
+its charging state; the remaining modes are manual overrides.
 
 ## Charge counter
 

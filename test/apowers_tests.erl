@@ -23,6 +23,8 @@ axp192() ->
         16#42 => 0,
         16#43 => 0,
         16#4A => 0,
+        16#62 => 16#AB,
+        16#63 => 16#0C,
         16#82 => 16#83,
         16#83 => 16#80,
         16#84 => 16#32,
@@ -51,6 +53,8 @@ axp202() ->
         16#42 => 0,
         16#43 => 0,
         16#44 => 0,
+        16#62 => 16#AB,
+        16#63 => 16#0C,
         16#82 => 16#83,
         16#83 => 16#80,
         16#84 => 16#32,
@@ -316,6 +320,25 @@ axp202_sleep_test() ->
         ?assertEqual(ok, apowers:sleep(Pmic)),
         ?assertEqual(16#08, apowers_test_transport:register(Table, 16#35, 16#31) band 16#08)
     end).
+
+axp19x_ts_measurement_test() ->
+    lists:foreach(
+        fun({Address, Registers, Model}) ->
+            with_pmic(Address, Registers, Model, fun(Pmic, _Table) ->
+                {ok, #{measurements := MeasurementCapabilities}} = apowers:capabilities(Pmic),
+                ?assert(lists:member(ts, MeasurementCapabilities)),
+                ?assertEqual(
+                    {ok, #{raw => 16#ABC, microvolts => 2198400}},
+                    apowers:measurement(Pmic, ts)
+                ),
+                ?assertMatch(
+                    {ok, #{ts := #{raw := 16#ABC, microvolts := 2198400}}},
+                    apowers:measurements(Pmic)
+                )
+            end)
+        end,
+        [{16#34, axp192(), axp192}, {16#35, axp202(), axp202}]
+    ).
 
 axp2101_rails_test() ->
     with_pmic(16#34, axp2101(), axp2101, fun(Pmic, Table) ->

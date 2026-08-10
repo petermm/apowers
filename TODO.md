@@ -13,7 +13,7 @@ register-level tests cover it, and the public documentation describes it.
 - [x] Add the AXP192 LDOIO rail, including readback, voltage validation, and
   enable/disable control.
 - [x] Add sleep control for AXP192 and AXP202.
-- [ ] Expose the AXP192/AXP202 TS-pin ADC result with raw and converted units.
+- [x] Expose the AXP192/AXP202 TS-pin ADC result with raw and converted units.
 - [ ] Define and test partial-write error reporting for multi-register rail,
   charger, ADC, and power-policy updates.
 

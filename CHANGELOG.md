@@ -7,6 +7,7 @@
   supported channel.
 - Add AXP192 LDOIO readback, voltage, and enable controls.
 - Add sleep control for AXP192 and AXP202.
+- Expose the AXP192/AXP202 TS-pin ADC result in raw counts and microvolts.
 
 ## 0.1.0
 

@@ -59,6 +59,7 @@
 -define(IRQ_ENABLE5, 16#4A).
 -define(IRQ_STATUS5, 16#4D).
 -define(ACIN_VOLTAGE, 16#56).
+-define(TS_VOLTAGE, 16#62).
 -define(BATTERY_VOLTAGE, 16#78).
 -define(ADC_ENABLE1, 16#82).
 -define(ADC_ENABLE2, 16#83).
@@ -703,8 +704,13 @@ measurements(Bus) ->
     case read_input_measurements(Bus) of
         {ok, Input} ->
             case read_battery_measurements(Bus) of
-                {ok, Battery} -> {ok, maps:merge(Input, Battery)};
-                Error -> Error
+                {ok, Battery} ->
+                    case read_ts_measurement(Bus) of
+                        {ok, Ts} -> {ok, maps:merge(maps:merge(Input, Battery), Ts)};
+                        Error -> Error
+                    end;
+                Error ->
+                    Error
             end;
         Error ->
             Error
@@ -720,6 +726,15 @@ read_battery_measurements(Bus) ->
     case read_registers(Bus, ?BATTERY_VOLTAGE, 8) of
         {ok, Values} -> {ok, decode_battery_measurements(Values)};
         Error -> Error
+    end.
+
+read_ts_measurement(Bus) ->
+    case read_registers(Bus, ?TS_VOLTAGE, 2) of
+        {ok, <<High:8, Low:8>>} ->
+            Raw = decode_adc(High, Low, 4),
+            {ok, #{ts => #{raw => Raw, microvolts => Raw * 800}}};
+        Error ->
+            Error
     end.
 
 decode_input_measurements(
@@ -774,6 +789,7 @@ measurement(Bus, Channel) ->
     case measurement_group(Channel) of
         input -> read_and_select_measurement(Bus, Channel, fun read_input_measurements/1);
         battery -> read_and_select_measurement(Bus, Channel, fun read_battery_measurements/1);
+        ts -> read_and_select_measurement(Bus, Channel, fun read_ts_measurement/1);
         error -> {error, {invalid_measurement, Channel}}
     end.
 
@@ -789,6 +805,7 @@ measurement_group(temperature) -> input;
 measurement_group(battery_voltage) -> battery;
 measurement_group(battery_current) -> battery;
 measurement_group(system_voltage) -> battery;
+measurement_group(ts) -> ts;
 measurement_group(_Channel) -> error.
 
 measurement_value(battery_voltage, #{battery := Battery}) ->
@@ -813,6 +830,8 @@ measurement_value(system_voltage, #{system := System}) ->
     {ok, System};
 measurement_value(temperature, #{temperature := Temperature}) ->
     {ok, Temperature};
+measurement_value(ts, #{ts := Ts}) ->
+    {ok, Ts};
 measurement_value(Channel, _Values) ->
     {error, {invalid_measurement, Channel}}.
 

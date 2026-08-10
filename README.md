@@ -224,6 +224,7 @@ currently latched events using the chip's write-one-to-clear registers.
 Converted values are integers:
 
 - voltage: millivolts (`*_mv`)
+- TS-pin voltage: microvolts (`microvolts`)
 - current: microamps (`*_ua`)
 - temperature: millicelsius (`millicelsius`)
 - accumulated charge: microamp-hours (`*_microamp_hours`)

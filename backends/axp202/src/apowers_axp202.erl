@@ -42,7 +42,9 @@ capabilities() ->
             voltage_limit_mv => #{ranges => [{4000, 4700, 100}]}
         },
         adc => #{sample_rate_hz => [25, 50, 100, 200], channels => adc_channels()},
-        measurements => [acin, vbus, battery_voltage, battery_current, system_voltage, temperature],
+        measurements => [
+            acin, vbus, battery_voltage, battery_current, system_voltage, ts, temperature
+        ],
         interrupts => interrupt_events(),
         features => [
             adc,

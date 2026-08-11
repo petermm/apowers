@@ -1,5 +1,5 @@
 {application, apowers, [
-    {description, "Unified Erlang driver for X-Powers PMICs"},
+    {description, "Unified Erlang driver for power-management and charger ICs"},
     {vsn, "0.1.0"},
     {registered, []},
     {applications, [kernel, stdlib]},

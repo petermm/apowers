@@ -23,6 +23,8 @@ register-level tests cover it, and the public documentation describes it.
   rail voltages, charging limits, interrupts, the charge counter, and sleep.
 - [ ] Add equivalent hardware-in-the-loop coverage for AXP202.
 - [ ] Add equivalent hardware-in-the-loop coverage for AXP2101.
+- [ ] Add hardware-in-the-loop coverage for BQ25896 charging, VBUS limits,
+  telemetry, OTG, watchdog, fault reporting, reset, and ship mode.
 - [ ] Record board, battery, power-supply, firmware, and measurement-tool
   details with every hardware result.
 
@@ -63,10 +65,10 @@ complete from an in-memory register test alone.
 
 ## P2 - additional devices
 
-- [ ] Refactor backend discovery so each backend owns its probe registers and
+- [x] Refactor backend discovery so each backend owns its probe registers and
   candidate addresses instead of assuming chip ID register `0x03`.
 - [ ] Add an SY6970 charger and power-path backend.
-- [ ] Add a BQ25896 charger and power-path backend.
+- [x] Add a BQ25896 charger and power-path backend.
 - [ ] Add an HUSB238 USB-PD sink-controller backend.
 - [ ] Keep device-family capabilities separate; do not force charger or USB-PD
   controllers into PMIC rail concepts they do not implement.

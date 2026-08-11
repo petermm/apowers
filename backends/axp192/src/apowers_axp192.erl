@@ -4,7 +4,16 @@
 -module(apowers_axp192).
 -behaviour(apowers_backend).
 
--export([model/0, default_address/0, chip_id/0, capabilities/0, probe/1, init/1, handle_request/3]).
+-export([
+    model/0,
+    default_address/0,
+    candidate_addresses/0,
+    chip_id/0,
+    capabilities/0,
+    probe/1,
+    init/1,
+    handle_request/3
+]).
 
 -define(GPIO0_CONTROL, 16#90).
 -define(GPIO0_VOLTAGE, 16#91).
@@ -13,6 +22,7 @@
 
 model() -> axp192.
 default_address() -> 16#34.
+candidate_addresses() -> [default_address()].
 chip_id() -> 16#03.
 
 capabilities() ->

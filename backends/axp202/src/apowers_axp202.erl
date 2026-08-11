@@ -4,7 +4,16 @@
 -module(apowers_axp202).
 -behaviour(apowers_backend).
 
--export([model/0, default_address/0, chip_id/0, capabilities/0, probe/1, init/1, handle_request/3]).
+-export([
+    model/0,
+    default_address/0,
+    candidate_addresses/0,
+    chip_id/0,
+    capabilities/0,
+    probe/1,
+    init/1,
+    handle_request/3
+]).
 
 -define(OUTPUT_CONTROL, 16#12).
 -define(DCDC2_VOLTAGE, 16#23).
@@ -23,6 +32,7 @@
 
 model() -> axp202.
 default_address() -> 16#35.
+candidate_addresses() -> [default_address()].
 chip_id() -> 16#41.
 
 capabilities() ->

@@ -4,7 +4,16 @@
 -module(apowers_axp2101).
 -behaviour(apowers_backend).
 
--export([model/0, default_address/0, chip_id/0, capabilities/0, probe/1, init/1, handle_request/3]).
+-export([
+    model/0,
+    default_address/0,
+    candidate_addresses/0,
+    chip_id/0,
+    capabilities/0,
+    probe/1,
+    init/1,
+    handle_request/3
+]).
 
 -define(CHIP_ID_REGISTER, 16#03).
 -define(CHIP_ID_VALUE, 16#4A).
@@ -42,6 +51,7 @@
 
 model() -> axp2101.
 default_address() -> 16#34.
+candidate_addresses() -> [default_address()].
 chip_id() -> ?CHIP_ID_VALUE.
 
 capabilities() ->

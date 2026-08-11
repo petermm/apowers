@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add a BQ25896 charger and power-path backend with charger and VBUS policy,
+  ADC telemetry, battery-load, BATFET and watchdog controls, OTG boost,
+  input-current optimization, PumpX pulses, fault reporting, register reset,
+  and ship-mode shutdown.
+- Make automatic backend discovery use each backend's own probe register and
+  candidate I2C address, allowing non-X-Powers devices at `0x6B`.
+
 - Add explicit AXP202 LDO3 regulated and VBUS pass-through modes.
 - Stop advertising the undocumented AXP2101 general-purpose ADC path as a
   supported channel.

@@ -127,6 +127,14 @@ apply_write(#{16#03 := 16#4A} = Registers, 16#19, Value) ->
     maps:put(16#19, Value band 16#F7, Registers);
 apply_write(#{16#03 := 16#4A} = Registers, 16#10, Value) ->
     maps:put(16#10, Value band 16#FD, Registers);
+apply_write(#{device := bq25896} = Registers, 16#02, Value) ->
+    maps:put(16#02, Value band 16#7D, Registers);
+apply_write(#{device := bq25896} = Registers, 16#03, Value) ->
+    maps:put(16#03, Value band 16#BF, Registers);
+apply_write(#{device := bq25896} = Registers, 16#09, Value) ->
+    maps:put(16#09, Value band 16#7C, Registers);
+apply_write(#{device := bq25896} = Registers, 16#14, Value) ->
+    maps:put(16#14, Value band 16#7F, Registers);
 apply_write(Registers, Register, Value) ->
     ChipId = maps:get(16#03, Registers, undefined),
     WriteOneToClear =

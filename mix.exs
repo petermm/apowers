@@ -5,14 +5,15 @@ defmodule APowers.MixProject do
   @model_paths %{
     "axp192" => ["backends/axp19x/src", "backends/axp192/src"],
     "axp202" => ["backends/axp19x/src", "backends/axp202/src"],
-    "axp2101" => ["backends/axp2101/src"]
+    "axp2101" => ["backends/axp2101/src"],
+    "bq25896" => ["backends/bq25896/src"]
   }
 
   def project do
     [
       app: :apowers,
       version: @version,
-      description: "Unified Erlang driver for X-Powers PMICs",
+      description: "Unified Erlang driver for power-management and charger ICs",
       elixir: ">= 1.15.0",
       erlc_paths: erlc_paths(),
       package: package(),
@@ -55,6 +56,7 @@ defmodule APowers.MixProject do
         "src",
         "backends",
         "dashboard_example",
+        "examples",
         "CHANGELOG.md",
         "LICENSE",
         "README.md",

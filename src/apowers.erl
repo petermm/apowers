@@ -1,11 +1,11 @@
 %% SPDX-License-Identifier: MIT
 %%
-%% @doc Unified, process-based API for X-Powers PMICs.
+%% @doc Unified, process-based API for power-management and charger ICs.
 %%
-%% One process owns a PMIC and serializes every register transaction.  The
-%% model may be selected explicitly or detected from the chip ID.  Startup is
-%% intentionally non-destructive: it probes and reads bookkeeping state but
-%% never changes a rail or charger setting.
+%% One process owns a device and serializes every register transaction.  The
+%% model may be selected explicitly or detected from its identity registers.
+%% Startup is intentionally non-destructive: it probes and reads bookkeeping
+%% state but never changes a rail or charger setting.
 -module(apowers).
 -behaviour(gen_server).
 
@@ -47,6 +47,16 @@
     watchdog/1,
     configure_watchdog/2,
     feed_watchdog/1,
+    faults/1,
+    otg/1,
+    configure_otg/2,
+    input_current_optimizer/1,
+    configure_input_current_optimizer/2,
+    run_input_current_optimizer/1,
+    force_input_detection/1,
+    pumpx/1,
+    configure_pumpx/2,
+    run_pumpx/2,
     battery_thresholds/1,
     configure_battery_thresholds/2,
     dcdc_policy/1,
@@ -78,7 +88,7 @@
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -type device() :: pid() | atom().
--type model() :: axp192 | axp202 | axp2101.
+-type model() :: axp192 | axp202 | axp2101 | bq25896.
 -type model_option() :: auto | model().
 -type rail() :: atom().
 -type measurement_channel() :: atom().
@@ -241,6 +251,37 @@ configure_watchdog(Device, Config) -> call(Device, {configure_watchdog, Config})
 
 -spec feed_watchdog(device()) -> ok | {error, term()}.
 feed_watchdog(Device) -> call(Device, feed_watchdog).
+
+-spec faults(device()) -> {ok, map()} | {error, term()}.
+faults(Device) -> call(Device, faults).
+
+-spec otg(device()) -> {ok, map()} | {error, term()}.
+otg(Device) -> call(Device, otg).
+
+-spec configure_otg(device(), map()) -> ok | {error, term()}.
+configure_otg(Device, Config) -> call(Device, {configure_otg, Config}).
+
+-spec input_current_optimizer(device()) -> {ok, map()} | {error, term()}.
+input_current_optimizer(Device) -> call(Device, input_current_optimizer).
+
+-spec configure_input_current_optimizer(device(), map()) -> ok | {error, term()}.
+configure_input_current_optimizer(Device, Config) ->
+    call(Device, {configure_input_current_optimizer, Config}).
+
+-spec run_input_current_optimizer(device()) -> ok | {error, term()}.
+run_input_current_optimizer(Device) -> call(Device, run_input_current_optimizer).
+
+-spec force_input_detection(device()) -> ok | {error, term()}.
+force_input_detection(Device) -> call(Device, force_input_detection).
+
+-spec pumpx(device()) -> {ok, map()} | {error, term()}.
+pumpx(Device) -> call(Device, pumpx).
+
+-spec configure_pumpx(device(), map()) -> ok | {error, term()}.
+configure_pumpx(Device, Config) -> call(Device, {configure_pumpx, Config}).
+
+-spec run_pumpx(device(), up | down) -> ok | {error, term()}.
+run_pumpx(Device, Direction) -> call(Device, {run_pumpx, Direction}).
 
 -spec battery_thresholds(device()) -> {ok, map()} | {error, term()}.
 battery_thresholds(Device) -> call(Device, battery_thresholds).
@@ -405,6 +446,26 @@ handle_call({configure_watchdog, _Config} = Request, _From, State) ->
     dispatch_if_capable(watchdog, Request, State);
 handle_call(feed_watchdog = Request, _From, State) ->
     dispatch_if_capable(watchdog, Request, State);
+handle_call(faults = Request, _From, State) ->
+    dispatch_if_capable(faults, Request, State);
+handle_call(otg = Request, _From, State) ->
+    dispatch_if_capable(otg, Request, State);
+handle_call({configure_otg, _Config} = Request, _From, State) ->
+    dispatch_if_capable(otg, Request, State);
+handle_call(input_current_optimizer = Request, _From, State) ->
+    dispatch_if_capable(input_current_optimizer, Request, State);
+handle_call({configure_input_current_optimizer, _Config} = Request, _From, State) ->
+    dispatch_if_capable(input_current_optimizer, Request, State);
+handle_call(run_input_current_optimizer = Request, _From, State) ->
+    dispatch_if_capable(input_current_optimizer, Request, State);
+handle_call(force_input_detection = Request, _From, State) ->
+    dispatch_if_feature(force_input_detection, Request, State);
+handle_call(pumpx = Request, _From, State) ->
+    dispatch_if_capable(pumpx, Request, State);
+handle_call({configure_pumpx, _Config} = Request, _From, State) ->
+    dispatch_if_capable(pumpx, Request, State);
+handle_call({run_pumpx, _Direction} = Request, _From, State) ->
+    dispatch_if_capable(pumpx, Request, State);
 handle_call(battery_thresholds = Request, _From, State) ->
     dispatch_if_capable(battery_thresholds, Request, State);
 handle_call({configure_battery_thresholds, _Config} = Request, _From, State) ->
@@ -461,12 +522,17 @@ dispatch_if_feature(Feature, Request, State) ->
     end.
 
 select_backend(auto, AddressOption, BaseBus) ->
-    Addresses =
+    Candidates =
         case AddressOption of
-            {ok, Address} -> [Address];
-            error -> [16#34, 16#35]
+            {ok, Address} ->
+                address_candidates(Address);
+            error ->
+                [
+                    {Backend, Address}
+                 || Backend <- backends(), Address <- Backend:candidate_addresses()
+                ]
         end,
-    auto_probe(Addresses, BaseBus, []);
+    auto_probe(Candidates, BaseBus, []);
 select_backend(Model, AddressOption, BaseBus) ->
     case backend(Model) of
         {ok, Backend} ->
@@ -480,26 +546,24 @@ select_backend(Model, AddressOption, BaseBus) ->
             Error
     end.
 
+address_candidates(Address) ->
+    Matching = [
+        {Backend, Address}
+     || Backend <- backends(), lists:member(Address, Backend:candidate_addresses())
+    ],
+    case Matching of
+        [] -> [{Backend, Address} || Backend <- backends()];
+        _ -> Matching
+    end.
+
 auto_probe([], _BaseBus, Attempts) ->
     {error, {pmic_not_found, lists:reverse(Attempts)}};
-auto_probe([Address | Rest], BaseBus, Attempts) ->
-    case apowers_bus:with_address(BaseBus, Address) of
-        {ok, Bus} ->
-            case apowers_bus:read_register(Bus, 16#03) of
-                {ok, ChipId} ->
-                    case backend_from_chip_id(ChipId) of
-                        {ok, Backend} ->
-                            probe_backend(Backend, Address, BaseBus);
-                        error ->
-                            auto_probe(Rest, BaseBus, [
-                                {Address, {unexpected_chip_id, ChipId}} | Attempts
-                            ])
-                    end;
-                Error ->
-                    auto_probe(Rest, BaseBus, [{Address, Error} | Attempts])
-            end;
+auto_probe([{Backend, Address} | Rest], BaseBus, Attempts) ->
+    case probe_backend(Backend, Address, BaseBus) of
+        {ok, Backend, Bus, Probe} ->
+            {ok, Backend, Bus, Probe};
         Error ->
-            Error
+            auto_probe(Rest, BaseBus, [{{Backend:model(), Address}, Error} | Attempts])
     end.
 
 probe_backend(Backend, Address, BaseBus) ->
@@ -516,12 +580,10 @@ probe_backend(Backend, Address, BaseBus) ->
 backend(axp192) -> {ok, apowers_axp192};
 backend(axp202) -> {ok, apowers_axp202};
 backend(axp2101) -> {ok, apowers_axp2101};
+backend(bq25896) -> {ok, apowers_bq25896};
 backend(Model) -> {error, {unsupported_model, Model}}.
 
-backend_from_chip_id(16#03) -> {ok, apowers_axp192};
-backend_from_chip_id(16#41) -> {ok, apowers_axp202};
-backend_from_chip_id(16#4A) -> {ok, apowers_axp2101};
-backend_from_chip_id(_ChipId) -> error.
+backends() -> [apowers_axp192, apowers_axp202, apowers_axp2101, apowers_bq25896].
 
 validate_protected_rails(Rails, #{rails := RailCapabilities}) when is_list(Rails) ->
     validate_protected_rails_list(Rails, RailCapabilities);

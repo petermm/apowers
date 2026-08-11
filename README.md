@@ -1,19 +1,19 @@
 # APowers
 
-APowers is a pure Erlang driver for X-Powers power-management ICs (PMICs),
-designed for AtomVM and testable on ordinary Erlang/OTP. It provides one
-process-owned, capability-driven API across the AXP192, AXP202, and AXP2101.
+APowers is a pure Erlang driver for power-management and charger ICs, designed
+for AtomVM and testable on ordinary Erlang/OTP. It provides one process-owned,
+capability-driven API across the AXP192, AXP202, AXP2101, and BQ25896.
 
-One `apowers` process owns one PMIC and serializes every register operation.
+One `apowers` process owns one device and serializes every register operation.
 Starting it probes and identifies the chip without changing rails, charging,
 ADC configuration, or power policy.
 
 ## Project status
 
 APowers is pre-1.0. Its register encodings and control paths have automated
-tests for all three backends. The AXP192 has also been exercised on a
-LilyGO/TTGO T-Beam; the AXP202 and AXP2101 backends still need comparable
-hardware-in-the-loop coverage.
+tests for all four backends. The AXP192 has also been exercised on a
+LilyGO/TTGO T-Beam; the AXP202, AXP2101, and BQ25896 backends still need
+comparable hardware-in-the-loop coverage.
 
 Before shipping a board product, verify its rail map, charging limits, analog
 measurements, interrupts, sleep, and shutdown behavior on that exact hardware.
@@ -36,9 +36,12 @@ interrupts, backup charger, converter modes, GPIO/PWM, and scratch storage.
 | AXP192 | `0x34` | Coulomb counter, three DCDC rails, LDOIO, T-Beam helper |
 | AXP202 | `0x35` | Coulomb counter, LDO4/LDOIO, 900 mA VBUS limit |
 | AXP2101 | `0x34` | Hardware battery percentage, 14 rails, sleep mode |
+| BQ25896 | `0x6B` | 3 A charger, power path, ADC, OTG boost, ship mode |
 
-All three supported devices expose sleep through the unified API. Verify sleep
-and wake behavior on the exact target board before relying on it in a product.
+The three AXP devices expose sleep through the unified API. The BQ25896 is a
+charger and power-path controller rather than a multi-rail PMIC: it reports an
+empty rail map, does not implement sleep, and maps `shutdown/1` to BATFET ship
+mode. Verify all low-power and recovery behavior on the exact target board.
 
 Hardware differences are intentionally visible. Unsupported operations return
 an error such as `{error, {unsupported, coulomb_counter}}`; APowers never
@@ -153,6 +156,10 @@ end.
 | Backup charger | `backup_charger/1` | `configure_backup_charger/2` |
 | BATFET | `batfet/1` | `configure_batfet/2` |
 | Watchdog | `watchdog/1` | `configure_watchdog/2`, `feed_watchdog/1` |
+| Faults | `faults/1` | — |
+| USB OTG boost | `otg/1` | `configure_otg/2` |
+| Input optimizer | `input_current_optimizer/1` | `configure_input_current_optimizer/2`, `run_input_current_optimizer/1`, `force_input_detection/1` |
+| PumpX input pulses | `pumpx/1` | `configure_pumpx/2`, `run_pumpx/2` |
 | Battery thresholds | `battery_thresholds/1` | `configure_battery_thresholds/2` |
 | DCDC policy | `dcdc_policy/1` | `configure_dcdc_policy/2` |
 | GPIO | `gpio/2`, `gpio_adc/2` | `configure_gpio/3`, `set_gpio_output/3` |
@@ -383,6 +390,78 @@ ok = apowers:configure_battery_thresholds(Pmic, #{
 Choose enough margin between warning and shutdown for the application to save
 state and stop high-current work before power is removed.
 
+## BQ25896 charger and power path
+
+The BQ25896 backend identifies the part from `REG14` at I2C address `0x6B`.
+Startup only reads that register. It does not alter the autonomous charger
+defaults, watchdog, ADC, BATFET, or input limits.
+
+```erlang
+{ok, Pmic} = apowers:start_link(#{
+    i2c => I2C,
+    model => bq25896,
+    address => 16#6B
+}).
+```
+
+The charger exposes exact hardware steps: fast-charge current is 0-3008 mA in
+64 mA steps and target voltage is 3840-4608 mV in 16 mV steps. Targets above
+4208 mV require `allow_unsafe_high_voltage => true`; only use that opt-in for a
+cell explicitly rated for the requested voltage.
+
+```erlang
+ok = apowers:configure_charger(Pmic, #{
+    enabled => true,
+    current_ma => 960,
+    target_mv => 4112,
+    precharge_current_ma => 128,
+    termination_current_ma => 64,
+    safety_timer_enabled => true,
+    fast_charge_timeout_hours => 8
+}),
+ok = apowers:configure_vbus(Pmic, #{
+    current_limit_ma => 900,
+    voltage_limit_mv => 4400
+}),
+ok = apowers:configure_adc(Pmic, #{conversion_mode => continuous}).
+```
+
+`measurements/1` reports battery, system, and VBUS voltage, charging current,
+and the TS-pin percentage. The charging-current ADC retains its previous value
+when charging stops, so APowers includes `charge_current_valid` and
+`charge_state`; do not treat the current as live when validity is false. The
+BQ25896 does not measure discharge current or battery temperature directly;
+APowers does not invent either value.
+
+The input-current optimizer can be enabled and started explicitly. Its result
+includes the effective input-current limit and both DPM flags:
+
+```erlang
+ok = apowers:configure_input_current_optimizer(Pmic, #{enabled => true}),
+ok = apowers:run_input_current_optimizer(Pmic),
+{ok, Optimizer} = apowers:input_current_optimizer(Pmic).
+```
+
+OTG boost configuration validates voltage, current, frequency, and PFM mode.
+It also exposes the boost-mode hot and cold NTC thresholds in integer
+millipercent. Charging and OTG cannot be enabled together through APowers, and
+OTG cannot be enabled while VBUS is present. Disable charging and unplug VBUS
+first. `faults/1` deliberately reads `REG0C` twice and
+returns both `latched` and `current` faults because the first datasheet-defined
+read releases historical fault state. Do not use it as a side-effect-free poll.
+
+PumpX current-pulse control is explicit: enable it with
+`configure_pumpx/2`, then request one `up` or `down` pulse through
+`run_pumpx/2`. Whether the attached adapter honors those pulses is external to
+the charger IC.
+
+`shutdown/1` sets `BATFET_DIS`, matching the PocketOS driver and entering ship
+mode. A successful write may remove power before the caller receives its
+reply. While the controller remains powered from VBUS,
+`configure_batfet/2` can explicitly reconnect the battery with
+`#{connection => connected}`. Board-specific QON, VBUS, or power-button wiring
+determines recovery after power has actually been removed.
+
 ## Charge counter
 
 The AXP192 and AXP202 provide a hardware coulomb counter. APowers reports the
@@ -469,15 +548,16 @@ All backends are compiled by default. Resource-constrained firmware can select
 one or more without changing the public API:
 
 ```shell
-APOWERS_MODELS=axp192 rebar3 clean
+rebar3 clean
 APOWERS_MODELS=axp192 rebar3 compile
 APOWERS_MODELS=axp192 mix deps.compile apowers --force
 ```
 
-The accepted values are `axp192`, `axp202`, and `axp2101`; comma-separated
-combinations are supported. AXP192 and AXP202 builds also include their shared
-AXP19x register implementation. Clean before changing the selection, and start
-a subset build with an explicit `model` rather than `auto`.
+The accepted values are `axp192`, `axp202`, `axp2101`, and `bq25896`;
+comma-separated combinations are supported. AXP192 and AXP202 builds also
+include their shared AXP19x register implementation. Clean before changing the
+selection (with `APOWERS_MODELS` unset so previously included backends are
+removed), and start a subset build with an explicit `model` rather than `auto`.
 
 ## Development
 
@@ -500,6 +580,10 @@ Register definitions and behavior were cross-checked against
 [XPowersLib](https://github.com/lewisxhe/XPowersLib), locally at revision
 `v0.3.3-11-gd699758`. APowers is an independent Erlang implementation and is
 not an official X-Powers or XPowersLib project.
+
+The BQ25896 backend was cross-checked against Texas Instruments data sheet
+SLUSC76C (Revision C) and the PocketOS `bq25896_driver.erl` ship-mode sequence.
+APowers is not affiliated with or endorsed by Texas Instruments.
 
 ## License
 

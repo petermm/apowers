@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add an SY6970 charger and power-path backend with charger and VBUS policy,
+  HVDCP negotiation, AICL, ADC telemetry, OTG, PumpX, BATFET, watchdog, fault,
+  reset, and ship-mode controls.
+
 - Add a BQ25896 charger and power-path backend with charger and VBUS policy,
   ADC telemetry, battery-load, BATFET and watchdog controls, OTG boost,
   input-current optimization, PumpX pulses, fault reporting, register reset,

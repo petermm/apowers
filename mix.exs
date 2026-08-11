@@ -6,7 +6,8 @@ defmodule APowers.MixProject do
     "axp192" => ["backends/axp19x/src", "backends/axp192/src"],
     "axp202" => ["backends/axp19x/src", "backends/axp202/src"],
     "axp2101" => ["backends/axp2101/src"],
-    "bq25896" => ["backends/bq25896/src"]
+    "bq25896" => ["backends/bq25896/src"],
+    "sy6970" => ["backends/bq25896/src", "backends/sy6970/src"]
   }
 
   def project do

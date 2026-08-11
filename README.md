@@ -2,7 +2,7 @@
 
 APowers is a pure Erlang driver for power-management and charger ICs, designed
 for AtomVM and testable on ordinary Erlang/OTP. It provides one process-owned,
-capability-driven API across the AXP192, AXP202, AXP2101, and BQ25896.
+capability-driven API across the AXP192, AXP202, AXP2101, BQ25896, and SY6970.
 
 One `apowers` process owns one device and serializes every register operation.
 Starting it probes and identifies the chip without changing rails, charging,
@@ -11,9 +11,9 @@ ADC configuration, or power policy.
 ## Project status
 
 APowers is pre-1.0. Its register encodings and control paths have automated
-tests for all four backends. The AXP192 has also been exercised on a
-LilyGO/TTGO T-Beam; the AXP202, AXP2101, and BQ25896 backends still need
-comparable hardware-in-the-loop coverage.
+tests for all five backends. The AXP192 has also been exercised on a
+LilyGO/TTGO T-Beam; the AXP202, AXP2101, BQ25896, and SY6970 backends still
+need comparable hardware-in-the-loop coverage.
 
 Before shipping a board product, verify its rail map, charging limits, analog
 measurements, interrupts, sleep, and shutdown behavior on that exact hardware.
@@ -37,11 +37,13 @@ interrupts, backup charger, converter modes, GPIO/PWM, and scratch storage.
 | AXP202 | `0x35` | Coulomb counter, LDO4/LDOIO, 900 mA VBUS limit |
 | AXP2101 | `0x34` | Hardware battery percentage, 14 rails, sleep mode |
 | BQ25896 | `0x6B` | 3 A charger, power path, ADC, OTG boost, ship mode |
+| SY6970 | `0x6A` | Charger, power path, HVDCP, AICL, ADC, OTG boost |
 
-The three AXP devices expose sleep through the unified API. The BQ25896 is a
-charger and power-path controller rather than a multi-rail PMIC: it reports an
-empty rail map, does not implement sleep, and maps `shutdown/1` to BATFET ship
-mode. Verify all low-power and recovery behavior on the exact target board.
+The three AXP devices expose sleep through the unified API. The BQ25896 and
+SY6970 are charger and power-path controllers rather than multi-rail PMICs:
+they report an empty rail map, do not implement sleep, and map `shutdown/1` to
+BATFET ship mode. Verify all low-power and recovery behavior on the exact
+target board.
 
 Hardware differences are intentionally visible. Unsupported operations return
 an error such as `{error, {unsupported, coulomb_counter}}`; APowers never
@@ -462,6 +464,49 @@ reply. While the controller remains powered from VBUS,
 `#{connection => connected}`. Board-specific QON, VBUS, or power-button wiring
 determines recovery after power has actually been removed.
 
+## SY6970 charger and power path
+
+The SY6970 backend identifies device configuration `001` in `REG14` at I2C
+address `0x6A`. Startup only reads the identity register and does not change
+the autonomous charger, watchdog, ADC, BATFET, or input policy.
+
+```erlang
+{ok, Pmic} = apowers:start_link(#{
+    i2c => I2C,
+    model => sy6970,
+    address => 16#6A
+}).
+```
+
+SY6970 fast-charge current is encoded from 0-5056 mA in 64 mA steps. Charge
+target voltage uses the same 3840-4608 mV range as BQ25896; APowers likewise
+requires `allow_unsafe_high_voltage => true` above 4208 mV. The register range
+does not prove that a board, cell, connector, or thermal design can safely
+handle the selected current.
+
+The VBUS policy exposes SY6970's HVDCP handshake and requested range:
+
+```erlang
+ok = apowers:configure_vbus(Pmic, #{
+    current_limit_ma => 900,
+    high_voltage_detection_enabled => true,
+    requested_high_voltage_mv => 9000
+}),
+{ok, #{input_source := Source}} = apowers:vbus(Pmic).
+```
+
+Enabling HVDCP can request a voltage above 5 V. Only enable it when every
+upstream and downstream component is rated for the requested voltage. The
+unified input-current-optimizer API maps to SY6970 AICL and reports
+`algorithm => adaptive_input_current_limit`.
+
+SY6970 OTG supports all eight current-limit codes through 2450 mA and has no
+writable PFM option. Its boost-temperature thresholds differ from BQ25896 and
+are exposed in integer millipercent. APowers rejects OTG enable while charging
+or while VBUS is present. ADC validity, fault-read side effects, PumpX, BATFET,
+watchdog, reset, and ship-mode behavior follow the same API rules described in
+the BQ25896 section.
+
 ## Charge counter
 
 The AXP192 and AXP202 provide a hardware coulomb counter. APowers reports the
@@ -553,11 +598,13 @@ APOWERS_MODELS=axp192 rebar3 compile
 APOWERS_MODELS=axp192 mix deps.compile apowers --force
 ```
 
-The accepted values are `axp192`, `axp202`, `axp2101`, and `bq25896`;
-comma-separated combinations are supported. AXP192 and AXP202 builds also
-include their shared AXP19x register implementation. Clean before changing the
-selection (with `APOWERS_MODELS` unset so previously included backends are
-removed), and start a subset build with an explicit `model` rather than `auto`.
+The accepted values are `axp192`, `axp202`, `axp2101`, `bq25896`, and
+`sy6970`; comma-separated combinations are supported. AXP192 and AXP202 builds
+also include their shared AXP19x register implementation. SY6970 builds include
+the register-compatible BQ25896 engine used for common operations. Clean before
+changing the selection (with `APOWERS_MODELS` unset so previously included
+backends are removed), and start a subset build with an explicit `model` rather
+than `auto`.
 
 ## Development
 
@@ -584,6 +631,10 @@ not an official X-Powers or XPowersLib project.
 The BQ25896 backend was cross-checked against Texas Instruments data sheet
 SLUSC76C (Revision C) and the PocketOS `bq25896_driver.erl` ship-mode sequence.
 APowers is not affiliated with or endorsed by Texas Instruments.
+
+The SY6970 backend was cross-checked against the Silergy SY6970 data sheet
+Revision 0.1 (2019) and XPowersLib's `PowersSY6970.hpp`. APowers is not
+affiliated with or endorsed by Silergy.
 
 ## License
 

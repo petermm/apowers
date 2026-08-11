@@ -202,6 +202,32 @@ bq25896() ->
         16#14 => 16#46
     }.
 
+sy6970() ->
+    #{
+        device => sy6970,
+        16#00 => 16#48,
+        16#01 => 16#26,
+        16#02 => 16#1D,
+        16#03 => 16#1A,
+        16#04 => 16#20,
+        16#05 => 16#13,
+        16#06 => 16#5E,
+        16#07 => 16#9D,
+        16#08 => 16#03,
+        16#09 => 16#44,
+        16#0A => 16#77,
+        16#0B => 16#96,
+        16#0C => 0,
+        16#0D => 16#12,
+        16#0E => 75,
+        16#0F => 80,
+        16#10 => 40,
+        16#11 => 16#98,
+        16#12 => 20,
+        16#13 => 8,
+        16#14 => 16#4C
+    }.
+
 model_detection_test() ->
     lists:foreach(
         fun({Model, Address, Registers}) ->
@@ -226,7 +252,8 @@ model_detection_test() ->
             {axp192, 16#34, axp192()},
             {axp202, 16#35, axp202()},
             {axp2101, 16#34, axp2101()},
-            {bq25896, 16#6B, bq25896()}
+            {bq25896, 16#6B, bq25896()},
+            {sy6970, 16#6A, sy6970()}
         ]
     ).
 
@@ -1755,6 +1782,292 @@ bq25896_encoding_boundaries_test() ->
 bq25896_partial_write_reporting_test() ->
     with_pmic(16#6B, bq25896(), bq25896, fun(Pmic, Table) ->
         ok = apowers_test_transport:fail_next_writes(Table, 16#6B, 16#05, 3),
+        assert_incomplete(
+            charger,
+            [charger_disabled, charge_current],
+            precharge_termination,
+            apowers:configure_charger(Pmic, #{
+                current_ma => 960,
+                precharge_current_ma => 128,
+                termination_current_ma => 64
+            })
+        )
+    end).
+
+sy6970_capabilities_status_and_measurements_test() ->
+    with_pmic(16#6A, sy6970(), sy6970, fun(Pmic, Table) ->
+        ?assertMatch(
+            {ok, #{
+                model := sy6970,
+                device_family := charger_power_path,
+                rails := #{},
+                charger := #{current_ma := #{ranges := [{0, 5056, 64}]}},
+                input_current_optimizer := #{algorithm := adaptive_input_current_limit}
+            }},
+            apowers:capabilities(Pmic)
+        ),
+        ?assertEqual({ok, sy6970}, apowers:model(Pmic)),
+        ?assertMatch(
+            {ok, #{chip := sy6970, part_number := 1, revision := 0}},
+            apowers:probe(Pmic)
+        ),
+        ?assertMatch(
+            {ok, #{
+                vbus := good,
+                input_source := hvdcp,
+                charger := fast_charge,
+                battery_current_direction := charging,
+                usb_host_current_ma := not_applicable
+            }},
+            apowers:status(Pmic)
+        ),
+        ?assertMatch(
+            {ok, #{
+                battery := #{
+                    voltage_mv := 3804,
+                    charge_current_ua := 1000000,
+                    charge_current_valid := true
+                },
+                system := #{voltage_mv := 3904},
+                vbus := #{voltage_mv := 5000, present := true},
+                ts := #{millipercent := 39600}
+            }},
+            apowers:measurements(Pmic)
+        ),
+        ?assertEqual({ok, #{}}, apowers:rails(Pmic)),
+        ?assertEqual([], writes(apowers_test_transport:operations(Table)))
+    end).
+
+sy6970_explicit_address_auto_detection_uses_matching_probe_test() ->
+    Registers = maps:put(16#03, 16#03, sy6970()),
+    Table = apowers_test_transport:start(#{16#6A => Registers}),
+    try
+        {ok, Pmic} = apowers:start_link(#{
+            transport => apowers_test_transport,
+            handle => Table,
+            model => auto,
+            address => 16#6A,
+            retry_delay_ms => 0
+        }),
+        try
+            ?assertEqual({ok, sy6970}, apowers:model(Pmic)),
+            ?assertEqual([], writes(apowers_test_transport:operations(Table)))
+        after
+            ok = apowers:stop(Pmic)
+        end
+    after
+        ok = apowers_test_transport:stop(Table)
+    end.
+
+sy6970_charger_encodings_and_safety_test() ->
+    with_pmic(16#6A, sy6970(), sy6970, fun(Pmic, Table) ->
+        WritesBeforeInvalid = writes(apowers_test_transport:operations(Table)),
+        ?assertEqual(
+            {error, {unsafe_charge_target_mv, 4224, requires_allow_unsafe_high_voltage}},
+            apowers:configure_charger(Pmic, #{target_mv => 4224})
+        ),
+        ?assertEqual(WritesBeforeInvalid, writes(apowers_test_transport:operations(Table))),
+        ?assertEqual(
+            ok,
+            apowers:configure_charger(Pmic, #{
+                enabled => true,
+                current_ma => 5056,
+                target_mv => 4112,
+                precharge_current_ma => 1024,
+                termination_current_ma => 64,
+                termination_enabled => true,
+                safety_timer_enabled => true,
+                safety_timer_slowdown_enabled => false,
+                fast_charge_timeout_hours => 20,
+                jeita_high_temperature_voltage_drop_mv => 150,
+                thermal_regulation_celsius => 80,
+                battery_compensation_milliohms => 140,
+                compensation_clamp_mv => 224
+            })
+        ),
+        ?assertMatch(
+            {ok, #{
+                enabled := true,
+                current_ma := 5056,
+                target_mv := 4112,
+                precharge_current_ma := 1024,
+                termination_current_ma := 64,
+                safety_timer_slowdown_enabled := false,
+                fast_charge_timeout_hours := 20,
+                jeita_high_temperature_voltage_drop_mv := 150,
+                thermal_regulation_celsius := 80,
+                battery_compensation_milliohms := 140,
+                compensation_clamp_mv := 224
+            }},
+            apowers:charger(Pmic)
+        ),
+        ?assertEqual(
+            {error, {invalid_value, current_ma, 5120, {0, 5056, 64}}},
+            apowers:configure_charger(Pmic, #{current_ma => 5120})
+        )
+    end).
+
+sy6970_vbus_hvdcp_aicl_adc_and_power_test() ->
+    with_pmic(16#6A, sy6970(), sy6970, fun(Pmic, Table) ->
+        WritesBeforeInvalid = writes(apowers_test_transport:operations(Table)),
+        ?assertEqual(
+            {error, {invalid_value, current_limit_ma, 925, {100, 3250, 50}}},
+            apowers:configure_vbus(Pmic, #{
+                current_limit_ma => 925,
+                high_voltage_detection_enabled => true
+            })
+        ),
+        ?assertEqual(WritesBeforeInvalid, writes(apowers_test_transport:operations(Table))),
+        ?assertEqual(
+            ok,
+            apowers:configure_vbus(Pmic, #{
+                current_limit_ma => 900,
+                ilim_pin_enabled => false,
+                voltage_limit_mv => 4400,
+                automatic_input_detection_enabled => false,
+                high_voltage_detection_enabled => true,
+                requested_high_voltage_mv => 9000
+            })
+        ),
+        ?assertMatch(
+            {ok, #{
+                input_source := hvdcp,
+                current_limit_ma := 900,
+                ilim_pin_enabled := false,
+                voltage_limit_mode := absolute,
+                voltage_limit_mv := 4400,
+                automatic_input_detection_enabled := false,
+                high_voltage_detection_enabled := true,
+                requested_high_voltage_mv := 9000,
+                adaptive_input_current_limit_enabled := true
+            }},
+            apowers:vbus(Pmic)
+        ),
+        ?assertEqual(
+            ok,
+            apowers:configure_input_current_optimizer(Pmic, #{enabled => false})
+        ),
+        ?assertEqual(
+            {error, input_current_optimizer_disabled},
+            apowers:run_input_current_optimizer(Pmic)
+        ),
+        ?assertEqual(
+            ok,
+            apowers:configure_input_current_optimizer(Pmic, #{enabled => true})
+        ),
+        ?assertEqual(ok, apowers:run_input_current_optimizer(Pmic)),
+        ?assertMatch(
+            {ok, #{
+                algorithm := adaptive_input_current_limit,
+                enabled := true,
+                optimized := true,
+                effective_current_limit_ma := 500
+            }},
+            apowers:input_current_optimizer(Pmic)
+        ),
+        ?assertEqual(ok, apowers:force_input_detection(Pmic)),
+        ?assertEqual(ok, apowers:configure_adc(Pmic, #{conversion_mode => continuous})),
+        ?assertMatch({ok, #{conversion_mode := continuous}}, apowers:adc(Pmic)),
+        ?assertEqual(
+            ok,
+            apowers:configure_power(Pmic, #{
+                minimum_system_voltage_mv => 3300,
+                battery_load_enabled => true
+            })
+        ),
+        ?assertMatch(
+            {ok, #{minimum_system_voltage_mv := 3300, battery_load_enabled := true}},
+            apowers:power_config(Pmic)
+        ),
+        ?assertEqual(
+            {error, {unknown_power_options, [boost_exit_battery_voltage_mv]}},
+            apowers:configure_power(Pmic, #{boost_exit_battery_voltage_mv => 2500})
+        )
+    end).
+
+sy6970_otg_limits_and_guards_test() ->
+    with_pmic(16#6A, sy6970(), sy6970, fun(Pmic, Table) ->
+        ?assertEqual(
+            {error, {conflicting_power_modes, otg, charger}},
+            apowers:configure_otg(Pmic, #{enabled => true})
+        ),
+        ?assertEqual(ok, apowers:configure_charger(Pmic, #{enabled => false})),
+        ?assertEqual(
+            {error, otg_requires_vbus_absent},
+            apowers:configure_otg(Pmic, #{enabled => true})
+        ),
+        ok = apowers_test_transport:put_register(Table, 16#6A, 16#11, 16#18),
+        ?assertEqual(
+            ok,
+            apowers:configure_otg(Pmic, #{
+                enabled => true,
+                voltage_mv => 5510,
+                current_limit_ma => 2450,
+                frequency_hz => 500000,
+                hot_temperature_threshold_millipercent => 34370,
+                cold_temperature_threshold_millipercent => 80000
+            })
+        ),
+        {ok, Otg} = apowers:otg(Pmic),
+        ?assertMatch(
+            #{
+                enabled := true,
+                voltage_mv := 5510,
+                current_limit_ma := 2450,
+                frequency_hz := 500000,
+                hot_temperature_threshold_millipercent := 34370,
+                cold_temperature_threshold_millipercent := 80000
+            },
+            Otg
+        ),
+        ?assertEqual(false, maps:is_key(pfm_enabled, Otg)),
+        ?assertMatch(
+            {error, {unknown_otg_options, [pfm_enabled]}},
+            apowers:configure_otg(Pmic, #{pfm_enabled => true})
+        )
+    end).
+
+sy6970_delegated_controls_and_ship_mode_test() ->
+    with_pmic(16#6A, sy6970(), sy6970, fun(Pmic, Table) ->
+        ?assertEqual(ok, apowers:configure_watchdog(Pmic, #{timeout_seconds => 160})),
+        ?assertMatch({ok, #{timeout_seconds := 160}}, apowers:watchdog(Pmic)),
+        ?assertEqual(ok, apowers:feed_watchdog(Pmic)),
+        ?assertEqual(ok, apowers:configure_batfet(Pmic, #{connection => disconnected})),
+        ?assertMatch({ok, #{connection := disconnected}}, apowers:batfet(Pmic)),
+        ?assertEqual(ok, apowers:configure_batfet(Pmic, #{connection => connected})),
+        ?assertEqual({error, pumpx_disabled}, apowers:run_pumpx(Pmic, up)),
+        ?assertEqual(ok, apowers:configure_pumpx(Pmic, #{enabled => true})),
+        ?assertEqual(ok, apowers:run_pumpx(Pmic, up)),
+        ?assertEqual(ok, apowers:run_pumpx(Pmic, down)),
+        ok = apowers_test_transport:put_register(Table, 16#6A, 16#0C, 16#D6),
+        ?assertMatch(
+            {ok, #{
+                latched := #{
+                    watchdog_expired := true,
+                    boost_fault := true,
+                    charger_fault := input,
+                    ntc_fault := hot
+                }
+            }},
+            apowers:faults(Pmic)
+        ),
+        ?assertEqual(ok, apowers:shutdown(Pmic)),
+        ?assertEqual(16#20, apowers_test_transport:register(Table, 16#6A, 16#09) band 16#20),
+        ?assertEqual(ok, apowers:reset(Pmic)),
+        ?assertEqual(0, apowers_test_transport:register(Table, 16#6A, 16#14) band 16#80)
+    end).
+
+sy6970_non_family_features_are_explicitly_unsupported_test() ->
+    with_pmic(16#6A, sy6970(), sy6970, fun(Pmic, _Table) ->
+        ?assertEqual({error, {unsupported, power_key}}, apowers:power_key_policy(Pmic)),
+        ?assertEqual({error, {unsupported, coulomb_counter}}, apowers:coulomb_counter(Pmic)),
+        ?assertEqual({error, {unsupported, interrupts}}, apowers:interrupt_status(Pmic)),
+        ?assertEqual({error, {unsupported, sleep}}, apowers:sleep(Pmic))
+    end).
+
+sy6970_partial_write_reporting_test() ->
+    with_pmic(16#6A, sy6970(), sy6970, fun(Pmic, Table) ->
+        ok = apowers_test_transport:fail_next_writes(Table, 16#6A, 16#05, 3),
         assert_incomplete(
             charger,
             [charger_disabled, charge_current],

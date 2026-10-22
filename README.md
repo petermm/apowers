@@ -2,22 +2,24 @@
 
 APowers is a pure Erlang driver for power-management and charger ICs, designed
 for AtomVM and testable on ordinary Erlang/OTP. It provides one process-owned,
-capability-driven API across the AXP192, AXP202, AXP2101, BQ25896, and SY6970.
-Boards with an ADC battery-voltage input and an optional charging-status GPIO
-use the same API through the read-only `analog` backend, including the ESL C3Card.
+capability-driven API across the AXP192, AXP202, AXP2101, BQ25896, BQ27220, and
+SY6970. Boards with an ADC battery-voltage input and an optional charging-status
+GPIO use the same API through the read-only `analog` backend, including the ESL
+C3Card.
 
 One `apowers` process owns one device and serializes every register operation.
 Starting a PMIC backend probes and identifies the chip without changing rails,
-charging, ADC configuration, or power policy. The analog backend validates its
-readers without sampling or configuring hardware.
+charging, ADC configuration, or power policy. Explicit BQ27220 attachment can
+use an unverified identity as described below. The analog backend validates
+its readers without sampling or configuring hardware.
 
 ## Project status
 
 APowers is pre-1.0. Its register encodings and control paths have automated
-tests for all five chip backends, along with analog telemetry tests.
+tests for all six chip backends, along with analog telemetry tests.
 The AXP192 has also been exercised on a
-LilyGO/TTGO T-Beam; the AXP202, AXP2101, BQ25896, and SY6970 backends still
-need comparable hardware-in-the-loop coverage.
+LilyGO/TTGO T-Beam; the AXP202, AXP2101, BQ25896, BQ27220, and SY6970 backends
+still need comparable hardware-in-the-loop coverage.
 
 Before shipping a board product, verify its rail map, charging limits, analog
 measurements, interrupts, sleep, and shutdown behavior on that exact hardware.
@@ -41,14 +43,16 @@ interrupts, backup charger, converter modes, GPIO/PWM, and scratch storage.
 | AXP202 | `0x35` | Coulomb counter, LDO4/LDOIO, 900 mA VBUS limit |
 | AXP2101 | `0x34` | Hardware battery percentage, 14 rails, sleep mode |
 | BQ25896 | `0x6B` | 3 A charger, power path, ADC, OTG boost, ship mode |
+| BQ27220 | `0x55` | CEDV fuel gauge: SoC, signed current, capacity |
 | SY6970 | `0x6A` | Charger, power path, HVDCP, AICL, ADC, OTG boost |
 | `analog` | — | ADC battery voltage, optional charging flag, C3Card example |
 
 The three AXP devices expose sleep through the unified API. The BQ25896 and
 SY6970 are charger and power-path controllers rather than multi-rail PMICs:
 they report an empty rail map, do not implement sleep, and map `shutdown/1` to
-BATFET ship mode. Verify all low-power and recovery behavior on the exact
-target board.
+BATFET ship mode. The BQ27220 is a read-only fuel gauge at a different address
+and can run in its own process beside either charger. Verify all low-power and
+recovery behavior on the exact target board.
 
 Hardware differences are intentionally visible. Unsupported operations return
 an error such as `{error, {unsupported, coulomb_counter}}`; APowers never
@@ -651,6 +655,52 @@ reply. While the controller remains powered from VBUS,
 `#{connection => connected}`. Board-specific QON, VBUS, or power-button wiring
 determines recovery after power has actually been removed.
 
+## BQ27220 fuel gauge
+
+The BQ27220 is a single-cell CEDV fuel gauge, not a charger. Its fixed I2C
+address is `0x55`. Boards such as the LilyGo T5 S3 pair it with a BQ25896 at
+`0x6B`; start one APowers process for each device on the shared bus. Neither
+process writes the other device. The gauge's recommended charge voltage and
+current are readings, not commands applied to the charger.
+
+```erlang
+{ok, Gauge} = apowers:start_link(#{
+    i2c => I2C,
+    model => bq27220,
+    address => 16#55
+}),
+{ok, Charger} = apowers:start_link(#{
+    i2c => I2C,
+    model => bq25896,
+    address => 16#6B
+}).
+```
+
+Startup only reads the active subcommand at `ManufacturerAccessControl()`
+(`0x3E`) and the first response word at `MACData()` (`0x40`). Automatic discovery
+requires subcommand `0x0001` followed by device type `0x0220` to already be
+latched. This is not guaranteed after reset or another subcommand. Use explicit
+`model => bq27220` on a known board: it checks communication but trusts the
+caller's model selection when identity cannot be verified. `probe/1` reports
+`identity => verified` for the expected response, otherwise `identity =>
+unverified` with `active_subcommand` and `response_word`. An unverified result
+does not establish that the responding device is a BQ27220. APowers never issues
+an identification subcommand, unseals the gauge, or programs data memory.
+
+`measurements/1` reports voltage, state of charge, state of health, capacities,
+cycle count, and temperature. Both TI and APowers use positive charging and
+negative discharging current. `current_raw` is signed mA; `net_current_ua`
+preserves that sign in microamps, as does the average-current reading.
+`65535` time-to-empty or time-to-full becomes `unavailable`; `65535` recommended
+charge voltage or current becomes `maximum`, meaning the charger's maximum,
+not a literal mV or mA value. `status/1` uses
+`BatteryStatus()`: absent when `BATTPRES` is clear, `discharging` only when
+`DSG` is set, and `not_discharging` otherwise. A clear `DSG` bit does not prove
+the cell is charging.
+
+Do not merge the BQ25896 charging-current ADC into the gauge result. That ADC
+measures charge current only and can retain a stale value after charging stops.
+
 ## SY6970 charger and power path
 
 The SY6970 backend identifies device configuration `001` in `REG14` at I2C
@@ -786,8 +836,8 @@ APOWERS_MODELS=axp192 rebar3 compile
 APOWERS_MODELS=axp192 mix deps.compile apowers --force
 ```
 
-The accepted values are `axp192`, `axp202`, `axp2101`, `bq25896`, `sy6970`, and
-`analog`; comma-separated combinations are supported. Board-specific C3Card
+The accepted values are `axp192`, `axp202`, `axp2101`, `bq25896`, `bq27220`,
+`sy6970`, and `analog`; comma-separated combinations are supported. Board-specific C3Card
 setup stays in `examples/`. AXP192 and AXP202 builds
 also include their shared AXP19x register implementation. SY6970 builds include
 the register-compatible BQ25896 engine used for common operations. Clean before
@@ -819,7 +869,9 @@ not an official X-Powers or XPowersLib project.
 
 The BQ25896 backend was cross-checked against Texas Instruments data sheet
 SLUSC76C (Revision C) and the PocketOS `bq25896_driver.erl` ship-mode sequence.
-APowers is not affiliated with or endorsed by Texas Instruments.
+The BQ27220 backend was cross-checked against technical reference manual
+SLUUBD4A (revised November 2022). APowers is not affiliated with or endorsed
+by Texas Instruments.
 
 The SY6970 backend was cross-checked against the Silergy SY6970 data sheet
 Revision 0.1 (2019) and XPowersLib's `PowersSY6970.hpp`. APowers is not

@@ -202,6 +202,55 @@ bq25896() ->
         16#14 => 16#46
     }.
 
+%% Little-endian standard commands. Current 0x03E8 is +1000 mA charging.
+%% BatteryStatus has BATTPRES and FC set.
+bq27220() ->
+    #{
+        device => bq27220,
+        16#00 => 16#00,
+        16#01 => 16#00,
+        16#06 => 16#B2,
+        16#07 => 16#0B,
+        16#08 => 16#DC,
+        16#09 => 16#0E,
+        16#0A => 16#08,
+        16#0B => 16#02,
+        16#0C => 16#E8,
+        16#0D => 16#03,
+        16#10 => 16#B0,
+        16#11 => 16#04,
+        16#12 => 16#B8,
+        16#13 => 16#0B,
+        16#14 => 16#1E,
+        16#15 => 16#03,
+        16#16 => 16#FF,
+        16#17 => 16#FF,
+        16#18 => 16#78,
+        16#19 => 16#00,
+        16#1A => 16#38,
+        16#1B => 16#FF,
+        16#1E => 16#18,
+        16#1F => 16#FC,
+        16#2A => 16#07,
+        16#2B => 16#00,
+        16#2C => 16#40,
+        16#2D => 16#00,
+        16#2E => 16#61,
+        16#2F => 16#00,
+        16#30 => 16#10,
+        16#31 => 16#10,
+        16#32 => 16#C0,
+        16#33 => 16#03,
+        16#3A => 16#06,
+        16#3B => 16#00,
+        16#3C => 16#B8,
+        16#3D => 16#0B,
+        16#3E => 16#01,
+        16#3F => 16#00,
+        16#40 => 16#20,
+        16#41 => 16#02
+    }.
+
 sy6970() ->
     #{
         device => sy6970,
@@ -253,6 +302,7 @@ model_detection_test() ->
             {axp202, 16#35, axp202()},
             {axp2101, 16#34, axp2101()},
             {bq25896, 16#6B, bq25896()},
+            {bq27220, 16#55, bq27220()},
             {sy6970, 16#6A, sy6970()}
         ]
     ).
@@ -1700,6 +1750,231 @@ bq25896_stale_charge_current_is_marked_invalid_test() ->
             apowers:measurements(Pmic)
         )
     end).
+
+bq27220_gauge_and_bq25896_pairing_test() ->
+    Table = apowers_test_transport:start(#{16#55 => bq27220(), 16#6B => bq25896()}),
+    try
+        {ok, Gauge} = apowers:start_link(#{
+            transport => apowers_test_transport,
+            handle => Table,
+            model => bq27220,
+            retry_delay_ms => 0
+        }),
+        {ok, Charger} = apowers:start_link(#{
+            transport => apowers_test_transport,
+            handle => Table,
+            model => bq25896,
+            retry_delay_ms => 0
+        }),
+        try
+            ?assertEqual({ok, bq27220}, apowers:model(Gauge)),
+            ?assertEqual({ok, bq25896}, apowers:model(Charger)),
+            ?assertMatch(
+                {ok, #{
+                    chip := bq27220, identity := verified, device_type := 16#0220, address := 16#55
+                }},
+                apowers:probe(Gauge)
+            ),
+            ?assertMatch(
+                {ok, #{
+                    model := bq27220,
+                    device_family := fuel_gauge,
+                    rails := #{},
+                    measurements := [battery_voltage, battery_current, battery_percent, temperature]
+                }},
+                apowers:capabilities(Gauge)
+            ),
+            ?assertMatch(
+                {ok, #{
+                    battery := present,
+                    battery_current_direction := not_discharging,
+                    charger := full,
+                    full_charge := true,
+                    full_discharge := false,
+                    charge_inhibit := false,
+                    sleep := false
+                }},
+                apowers:status(Gauge)
+            ),
+            ?assertMatch(
+                {ok, #{
+                    battery := #{
+                        voltage_mv := 3804,
+                        percent := 64,
+                        state_of_health_percent := 97,
+                        remaining_capacity_mah := 1200,
+                        full_charge_capacity_mah := 3000,
+                        design_capacity_mah := 3000,
+                        cycle_count := 7,
+                        current_raw := 1000,
+                        net_current_ua := 1000000,
+                        average_net_current_ua := 798000,
+                        time_to_empty_minutes := unavailable,
+                        time_to_full_minutes := 120,
+                        recommended_charge_voltage_mv := 4112,
+                        recommended_charge_current_ma := 960,
+                        security := sealed
+                    },
+                    temperature := #{millicelsius := 26250}
+                }},
+                apowers:measurements(Gauge)
+            ),
+            ?assertMatch(
+                {ok, #{percent := 64, percent_raw := 64}},
+                apowers:measurement(Gauge, battery_percent)
+            ),
+            %% The charger's charge-current ADC is not the gauge's pack current.
+            ?assertMatch(
+                {ok, #{charge_current_ua := 1000000, charge_current_valid := true}},
+                apowers:measurement(Charger, battery_current)
+            ),
+            ?assertEqual(
+                {error, {unsupported_measurement, battery_percent}},
+                apowers:measurement(Charger, battery_percent)
+            ),
+            ?assertEqual({error, {unsupported, charger}}, apowers:charger(Gauge)),
+            ?assertEqual({error, {unsupported, shutdown}}, apowers:shutdown(Gauge)),
+            ?assertEqual([], writes(apowers_test_transport:operations(Table)))
+        after
+            ok = apowers:stop(Charger),
+            ok = apowers:stop(Gauge)
+        end
+    after
+        ok = apowers_test_transport:stop(Table)
+    end.
+
+bq27220_discharge_and_absent_test() ->
+    Discharging = (bq27220())#{
+        16#0A => 16#09,
+        16#0B => 16#10,
+        16#0C => 16#0C,
+        16#0D => 16#FE,
+        16#14 => 16#E2,
+        16#15 => 16#FC
+    },
+    with_pmic(16#55, Discharging, bq27220, fun(Gauge, _Table) ->
+        ?assertMatch(
+            {ok, #{
+                battery := present,
+                battery_current_direction := discharging,
+                charger := discharging,
+                sleep := true,
+                full_discharge := false
+            }},
+            apowers:status(Gauge)
+        ),
+        ?assertMatch(
+            {ok, #{
+                battery := #{
+                    current_raw := -500,
+                    net_current_ua := -500000,
+                    average_current_raw := -798,
+                    average_net_current_ua := -798000
+                }
+            }},
+            apowers:measurements(Gauge)
+        )
+    end),
+    Absent = (bq27220())#{16#0A => 16#00, 16#0B => 16#00},
+    with_pmic(16#55, Absent, bq27220, fun(Gauge, _Table) ->
+        ?assertMatch(
+            {ok, #{battery := absent, battery_current_direction := unknown, charger := no_battery}},
+            apowers:status(Gauge)
+        )
+    end).
+
+bq27220_charge_inhibit_and_recommendations_test() ->
+    lists:foreach(
+        fun({HighStatus, Inhibited, Charger}) ->
+            Registers = (bq27220())#{
+                16#0A => 16#08,
+                16#0B => HighStatus,
+                16#0C => 0,
+                16#0D => 0,
+                16#14 => 0,
+                16#15 => 0,
+                16#30 => 16#FF,
+                16#31 => 16#FF,
+                16#32 => 16#FF,
+                16#33 => 16#FF
+            },
+            with_pmic(16#55, Registers, bq27220, fun(Gauge, _Table) ->
+                ?assertMatch(
+                    {ok, #{charge_inhibit := Inhibited, charger := Charger}},
+                    apowers:status(Gauge)
+                ),
+                ?assertMatch(
+                    {ok, #{
+                        battery := #{
+                            charge_inhibit := Inhibited,
+                            net_current_ua := 0,
+                            average_net_current_ua := 0,
+                            recommended_charge_voltage_mv := maximum,
+                            recommended_charge_current_ma := maximum
+                        }
+                    }},
+                    apowers:measurements(Gauge)
+                )
+            end)
+        end,
+        [{16#01, true, inhibited}, {16#04, false, not_discharging}]
+    ).
+
+bq27220_explicit_attachment_and_passive_discovery_test() ->
+    PreviousTrapExit = process_flag(trap_exit, true),
+    #{level := PreviousLogLevel} = logger:get_primary_config(),
+    ok = logger:set_primary_config(level, emergency),
+    try
+        lists:foreach(
+            fun({Subcommand, Response}) ->
+                Registers = (bq27220())#{
+                    16#3E => Subcommand,
+                    16#3F => 0,
+                    16#40 => Response band 16#FF,
+                    16#41 => Response bsr 8
+                },
+                with_pmic(16#55, Registers, bq27220, fun(Gauge, Table) ->
+                    ?assertMatch(
+                        {ok, #{
+                            identity := unverified,
+                            active_subcommand := Subcommand,
+                            response_word := Response
+                        }},
+                        apowers:probe(Gauge)
+                    ),
+                    ?assertMatch(
+                        {ok, #{battery := #{voltage_mv := 3804}}}, apowers:measurements(Gauge)
+                    ),
+                    ?assertMatch(
+                        {error,
+                            {pmic_not_found, [
+                                {
+                                    {bq27220, 16#55},
+                                    {error, {unexpected_device_identity, Subcommand, Response}}
+                                }
+                            ]}},
+                        apowers:start_link(#{
+                            transport => apowers_test_transport,
+                            handle => Table,
+                            model => auto,
+                            address => 16#55,
+                            retry_delay_ms => 0
+                        })
+                    ),
+                    receive
+                        {'EXIT', _Pid, {pmic_not_found, _}} -> ok
+                    after 0 ->
+                        ok
+                    end,
+                    ?assertEqual([], writes(apowers_test_transport:operations(Table)))
+                end)
+            end,
+            [{0, 0}, {2, 16#0220}, {1, 0}]
+        )
+    after
+        ok = logger:set_primary_config(level, PreviousLogLevel),
+        process_flag(trap_exit, PreviousTrapExit)
+    end.
 
 bq25896_non_family_features_are_explicitly_unsupported_test() ->
     with_pmic(16#6B, bq25896(), bq25896, fun(Pmic, _Table) ->

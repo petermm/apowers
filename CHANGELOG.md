@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add a read-only BQ27220 fuel-gauge backend at I2C `0x55`. It reports CEDV
+  state of charge, signed pack current, capacity, and temperature, and can run
+  beside a separate BQ25896 charger process without writing that charger.
+
 - Add a read-only analog battery backend with the unified measurement and status
   APIs, voltage-divider scaling, optional configurable-polarity charging flags,
   and an AtomVM C3Card example containing board-specific setup and configurable

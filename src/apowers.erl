@@ -88,7 +88,7 @@
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -type device() :: pid() | atom().
--type model() :: axp192 | axp202 | axp2101 | bq25896 | sy6970 | analog.
+-type model() :: axp192 | axp202 | axp2101 | bq25896 | bq27220 | sy6970 | analog.
 -type model_option() :: auto | model().
 -type rail() :: atom().
 -type measurement_channel() :: atom().
@@ -560,7 +560,10 @@ select_backend(Model, AddressOption, BaseBus) ->
                     {ok, Explicit} -> Explicit;
                     error -> Backend:default_address()
                 end,
-            probe_backend(Backend, Address, BaseBus);
+            case Model of
+                bq27220 -> probe_backend(Backend, Address, BaseBus, attach);
+                _ -> probe_backend(Backend, Address, BaseBus)
+            end;
         Error ->
             Error
     end.
@@ -586,9 +589,12 @@ auto_probe([{Backend, Address} | Rest], BaseBus, Attempts) ->
     end.
 
 probe_backend(Backend, Address, BaseBus) ->
+    probe_backend(Backend, Address, BaseBus, probe).
+
+probe_backend(Backend, Address, BaseBus, ProbeFunction) ->
     case apowers_bus:with_address(BaseBus, Address) of
         {ok, Bus} ->
-            case Backend:probe(Bus) of
+            case Backend:ProbeFunction(Bus) of
                 {ok, Probe} -> {ok, Backend, Bus, Probe};
                 Error -> Error
             end;
@@ -600,11 +606,19 @@ backend(axp192) -> {ok, apowers_axp192};
 backend(axp202) -> {ok, apowers_axp202};
 backend(axp2101) -> {ok, apowers_axp2101};
 backend(bq25896) -> {ok, apowers_bq25896};
+backend(bq27220) -> {ok, apowers_bq27220};
 backend(sy6970) -> {ok, apowers_sy6970};
 backend(Model) -> {error, {unsupported_model, Model}}.
 
 backends() ->
-    [apowers_axp192, apowers_axp202, apowers_axp2101, apowers_bq25896, apowers_sy6970].
+    [
+        apowers_axp192,
+        apowers_axp202,
+        apowers_axp2101,
+        apowers_bq25896,
+        apowers_bq27220,
+        apowers_sy6970
+    ].
 
 validate_protected_rails(Rails, #{rails := RailCapabilities}) when is_list(Rails) ->
     validate_protected_rails_list(Rails, RailCapabilities);

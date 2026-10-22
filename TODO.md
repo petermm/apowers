@@ -25,6 +25,8 @@ register-level tests cover it, and the public documentation describes it.
 - [ ] Add equivalent hardware-in-the-loop coverage for AXP2101.
 - [ ] Add hardware-in-the-loop coverage for BQ25896 charging, VBUS limits,
   telemetry, OTG, watchdog, fault reporting, reset, and ship mode.
+- [ ] Add hardware-in-the-loop coverage for BQ27220 voltage, signed current,
+  state of charge, and a board that pairs it with a BQ25896.
 - [ ] Add hardware-in-the-loop coverage for SY6970 charging, HVDCP, AICL,
   telemetry, OTG, watchdog, fault reporting, reset, and ship mode.
 - [ ] Validate C3Card analog voltage scaling and charge-flag polarity. Record
@@ -74,6 +76,8 @@ complete from an in-memory register test alone.
   candidate addresses instead of assuming chip ID register `0x03`.
 - [x] Add an SY6970 charger and power-path backend.
 - [x] Add a BQ25896 charger and power-path backend.
+- [x] Add a read-only BQ27220 fuel-gauge backend that can run beside a separate
+  BQ25896 charger process.
 - [ ] Add an HUSB238 USB-PD sink-controller backend.
 - [ ] Keep device-family capabilities separate; do not force charger or USB-PD
   controllers into PMIC rail concepts they do not implement.

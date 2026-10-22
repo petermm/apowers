@@ -1,11 +1,11 @@
 %% SPDX-License-Identifier: MIT
 %%
-%% @doc Unified, process-based API for power-management and charger ICs.
+%% @doc Unified, process-based API for power devices and analog battery monitors.
 %%
-%% One process owns a device and serializes every register transaction.  The
-%% model may be selected explicitly or detected from its identity registers.
-%% Startup is intentionally non-destructive: it probes and reads bookkeeping
-%% state but never changes a rail or charger setting.
+%% One process owns a device and serializes register transactions or analog
+%% reader calls. PMICs may be selected explicitly or detected from identity
+%% registers; analog monitors are configured explicitly. Startup never changes
+%% a rail or charger setting, and analog startup does not invoke the readers.
 -module(apowers).
 -behaviour(gen_server).
 
@@ -88,7 +88,7 @@
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -type device() :: pid() | atom().
--type model() :: axp192 | axp202 | axp2101 | bq25896 | sy6970.
+-type model() :: axp192 | axp202 | axp2101 | bq25896 | sy6970 | analog.
 -type model_option() :: auto | model().
 -type rail() :: atom().
 -type measurement_channel() :: atom().
@@ -116,6 +116,14 @@
         protected_rails => [rail()],
         retries => non_neg_integer(),
         retry_delay_ms => non_neg_integer()
+    }
+    | #{
+        model := analog,
+        read_voltage := fun(() -> {ok, non_neg_integer()} | {error, term()}),
+        read_charging => fun(() -> {ok, low | high | 0 | 1} | {error, term()}),
+        voltage_divider => {non_neg_integer(), pos_integer()},
+        charging_active_level => low | high,
+        protected_rails => [rail()]
     }.
 
 -export_type([
@@ -135,7 +143,7 @@
 -spec start_link(options()) -> {ok, pid()} | {error, term()}.
 start_link(Options) -> gen_server:start_link(?MODULE, Options, []).
 
-%% @doc Start a locally registered PMIC process suitable for a supervisor.
+%% @doc Start a locally registered power-device process suitable for a supervisor.
 -spec start_link(atom(), options()) -> {ok, pid()} | {error, term()}.
 start_link(Name, Options) when is_atom(Name) ->
     gen_server:start_link({local, Name}, ?MODULE, Options, []);
@@ -368,6 +376,14 @@ shutdown(Device) -> call(Device, shutdown).
 
 call(Device, Request) -> gen_server:call(Device, Request).
 
+init(#{model := analog} = Options) ->
+    case apowers_analog:new(Options) of
+        {ok, Context} ->
+            {ok, Probe} = apowers_analog:probe(Context),
+            initialize_backend(Options, apowers_analog, Context, Probe);
+        Error ->
+            {stop, unwrap_error(Error)}
+    end;
 init(Options) ->
     case apowers_bus:new(Options) of
         {ok, BaseBus} -> initialize(Options, BaseBus);
@@ -378,23 +394,26 @@ initialize(Options, BaseBus) ->
     RequestedModel = maps:get(model, Options, auto),
     case select_backend(RequestedModel, maps:find(address, Options), BaseBus) of
         {ok, Backend, Bus, Probe} ->
-            Capabilities = Backend:capabilities(),
-            Protected = maps:get(protected_rails, Options, []),
-            case validate_protected_rails(Protected, Capabilities) of
-                ok ->
-                    case Backend:init(Bus) of
-                        {ok, BackendState} ->
-                            {ok, #{
-                                backend => Backend,
-                                backend_state => BackendState,
-                                bus => Bus,
-                                capabilities => Capabilities,
-                                probe => Probe,
-                                protected_rails => Protected
-                            }};
-                        Error ->
-                            {stop, unwrap_error(Error)}
-                    end;
+            initialize_backend(Options, Backend, Bus, Probe);
+        Error ->
+            {stop, unwrap_error(Error)}
+    end.
+
+initialize_backend(Options, Backend, Bus, Probe) ->
+    Capabilities = Backend:capabilities(),
+    Protected = maps:get(protected_rails, Options, []),
+    case validate_protected_rails(Protected, Capabilities) of
+        ok ->
+            case Backend:init(Bus) of
+                {ok, BackendState} ->
+                    {ok, #{
+                        backend => Backend,
+                        backend_state => BackendState,
+                        bus => Bus,
+                        capabilities => Capabilities,
+                        probe => Probe,
+                        protected_rails => Protected
+                    }};
                 Error ->
                     {stop, unwrap_error(Error)}
             end;

@@ -3,6 +3,7 @@ defmodule APowers.MixProject do
 
   @version "0.1.0"
   @model_paths %{
+    "analog" => ["backends/analog/src"],
     "axp192" => ["backends/axp19x/src", "backends/axp192/src"],
     "axp202" => ["backends/axp19x/src", "backends/axp202/src"],
     "axp2101" => ["backends/axp2101/src"],

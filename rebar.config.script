@@ -1,4 +1,4 @@
-AllModels = ["axp192", "axp202", "axp2101", "bq25896", "sy6970"],
+AllModels = ["axp192", "axp202", "axp2101", "bq25896", "sy6970", "analog"],
 SelectedModels =
     case os:getenv("APOWERS_MODELS") of
         false -> AllModels;
@@ -15,6 +15,7 @@ case UnknownModels of
     _ -> erlang:error({unknown_apowers_models, UnknownModels})
 end,
 ModelPaths = fun
+    ("analog") -> ["backends/analog/src"];
     ("axp192") -> ["backends/axp19x/src", "backends/axp192/src"];
     ("axp202") -> ["backends/axp19x/src", "backends/axp202/src"];
     ("axp2101") -> ["backends/axp2101/src"];

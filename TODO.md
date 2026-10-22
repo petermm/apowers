@@ -27,6 +27,9 @@ register-level tests cover it, and the public documentation describes it.
   telemetry, OTG, watchdog, fault reporting, reset, and ship mode.
 - [ ] Add hardware-in-the-loop coverage for SY6970 charging, HVDCP, AICL,
   telemetry, OTG, watchdog, fault reporting, reset, and ship mode.
+- [ ] Validate C3Card analog voltage scaling and charge-flag polarity. Record
+  the cell model and characterize charging/not-charging SoC curves for the
+  actual charger settings, temperatures, and board loads.
 - [ ] Record board, battery, power-supply, firmware, and measurement-tool
   details with every hardware result.
 

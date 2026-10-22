@@ -3,15 +3,19 @@
 APowers is a pure Erlang driver for power-management and charger ICs, designed
 for AtomVM and testable on ordinary Erlang/OTP. It provides one process-owned,
 capability-driven API across the AXP192, AXP202, AXP2101, BQ25896, and SY6970.
+Boards with an ADC battery-voltage input and an optional charging-status GPIO
+use the same API through the read-only `analog` backend, including the ESL C3Card.
 
 One `apowers` process owns one device and serializes every register operation.
-Starting it probes and identifies the chip without changing rails, charging,
-ADC configuration, or power policy.
+Starting a PMIC backend probes and identifies the chip without changing rails,
+charging, ADC configuration, or power policy. The analog backend validates its
+readers without sampling or configuring hardware.
 
 ## Project status
 
 APowers is pre-1.0. Its register encodings and control paths have automated
-tests for all five backends. The AXP192 has also been exercised on a
+tests for all five chip backends, along with analog telemetry tests.
+The AXP192 has also been exercised on a
 LilyGO/TTGO T-Beam; the AXP202, AXP2101, BQ25896, and SY6970 backends still
 need comparable hardware-in-the-loop coverage.
 
@@ -38,6 +42,7 @@ interrupts, backup charger, converter modes, GPIO/PWM, and scratch storage.
 | AXP2101 | `0x34` | Hardware battery percentage, 14 rails, sleep mode |
 | BQ25896 | `0x6B` | 3 A charger, power path, ADC, OTG boost, ship mode |
 | SY6970 | `0x6A` | Charger, power path, HVDCP, AICL, ADC, OTG boost |
+| `analog` | — | ADC battery voltage, optional charging flag, C3Card example |
 
 The three AXP devices expose sleep through the unified API. The BQ25896 and
 SY6970 are charger and power-path controllers rather than multi-rail PMICs:
@@ -118,6 +123,188 @@ The model may be fixed when a firmware image contains only one backend:
 The first argument registers the process as `power`. Omit it for an unregistered
 process. Applications must not use the raw I2C handle for the same PMIC while
 the `apowers` process is running.
+
+## Analog battery monitors and C3Card
+
+A voltage divider and a charger's status output can provide telemetry through
+`apowers:measurement/2`, `measurements/1`, and `status/1` without an I2C PMIC:
+
+```erlang
+{ok, Power} = apowers:start_link(#{
+    model => analog,
+    read_voltage => fun board_adc:read_millivolts/0,
+    read_charging => fun board_gpio:read_charge_flag/0,
+    voltage_divider => {72000, 102000},
+    charging_active_level => low
+}),
+{ok, #{voltage_mv := BatteryMv}} = apowers:measurement(Power, battery_voltage),
+{ok, #{charger := ChargeState}} = apowers:status(Power).
+```
+
+`read_voltage` returns `{ok, Millivolts}` for the **ADC pin**, or `{error, Reason}`.
+`voltage_divider` is `{TopOhms, BottomOhms}`: the resistor from the battery to
+the ADC pin, then the resistor from the ADC pin to ground. APowers calculates
+`BatteryMv = AdcMv * (TopOhms + BottomOhms) / BottomOhms`, rounded to the nearest
+integer. The default `{0, 1}` also accepts readers that already return battery
+millivolts. `measurements/1` returns `#{battery => #{voltage_mv => BatteryMv,
+adc_voltage_mv => AdcMv}}`; the individual measurement returns the inner map.
+
+The optional `read_charging` returns `{ok, low | high | 0 | 1}` or `{error, Reason}`.
+The active level defaults to `low`; `high` is also supported. Status reports
+`charger => charging | not_charging | unknown`. Without a charging reader, the
+state is `unknown`. `raw.charging_pin_level` contains the raw GPIO level.
+A charger flag does not establish battery presence or net current: it may
+assert even with the battery disconnected. `charger` reports the decoded
+controller indication; `battery_current_direction` remains `unknown` in both
+flag states. Battery presence and VBUS presence are omitted. Readers run on
+demand in the owning process; errors and
+invalid readings are returned to the caller, and reader exceptions do not
+terminate the monitor. Keep reader calls shorter than the API's call timeout.
+
+The [C3Card pin map](https://github.com/esl/c3card/blob/master/README.md#hardware)
+assigns GPIO0 to voltage sense and GPIO1 to the charging flag.
+The board-specific [`examples/c3card_power.erl`](examples/c3card_power.erl)
+uses the 72 kΩ / 102 kΩ divider from the
+[upstream battery helper](https://github.com/esl/c3card/blob/master/src/c3card_battery.erl)
+and averages 64 calibrated ADC samples. Include that example module in the
+firmware to use its `options/2` helper; the library backend contains no C3Card
+wiring or AtomVM ADC setup:
+
+```erlang
+{ok, AdcUnit} = esp_adc:init(),
+{ok, AdcChannel} = esp_adc:acquire(0, AdcUnit, bit_max, db_12),
+ok = gpio:set_pin_mode(1, input),
+ok = gpio:set_pin_pull(1, up),
+{ok, Power} = apowers:start_link(power, c3card_power:options(AdcUnit, AdcChannel)),
+{ok, Battery} = apowers:measurement(Power, battery_voltage),
+{ok, Status} = apowers:status(Power).
+```
+
+The helper defaults to an active-low charging flag. Upstream documents the
+pin but does not specify its polarity; verify it on the board revision and
+override `charging_active_level` with a map update if needed. The application
+owns the ADC resources: stop `Power`, release `AdcChannel` with
+`esp_adc:release_channel/1`, then release `AdcUnit` with `esp_adc:deinit/1`.
+Replace the existing `c3card_battery` ADC owner when integrating this helper.
+The example's `run/0` samples telemetry and cleans up the ADC resources.
+Its flash entrypoint `start/0` keeps the device open and prints live samples
+every two seconds. See the [C3Card flash guide](examples/c3card_power.md) for
+build, flash, serial-monitor, and restore commands.
+
+The analog backend requires explicit selection and advertises only
+`battery_voltage`, with no rails or control features. Charger settings, ADC
+configuration, interrupts, sleep, and shutdown return unsupported errors.
+SoC estimation is an optional battery policy, described below; percentage is
+not advertised as a hardware measurement. The C3Card example has been flashed
+and smoke-tested on an ESP32-C3; voltage accuracy, charge-flag polarity, and
+cell-specific SoC calibration still need independent validation.
+
+### Voltage-based state of charge
+
+`apowers_battery:estimate_percent/3` selects a curve for the observed state:
+
+```erlang
+%% Curves are measured [{Millivolts, Percent}, ...] tables for the cell,
+%% charging configuration, temperature, and typical board load.
+Profile = #{charging => ChargingCurve, not_charging => NotChargingCurve},
+{ok, #{voltage_mv := VoltageMv}} = apowers:measurement(Power, battery_voltage),
+{ok, #{charger := ChargeState}} = apowers:status(Power),
+SocEstimate = apowers_battery:estimate_percent(VoltageMv, ChargeState, Profile).
+```
+
+The result is `{ok, Percent}` or `{error, {battery_curve_unavailable, State}}`
+when no matching curve exists. Custom profiles can contain `charging`,
+`not_charging`, `discharging`, and `resting` curves. The API never substitutes a
+different state: `not_charging` does not establish that the battery is resting
+or discharging, and `unknown` always yields an unavailable estimate. Curves
+require at least two points with strictly increasing nonnegative millivolts
+and nondecreasing integer percentages from 0 to 100. APowers linearly
+interpolates between points and clamps to the supplied endpoint percentages;
+the endpoints need not be 0% and 100%.
+
+Charging raises terminal voltage and load depresses it, so the same measured
+voltage can imply different SoC under different conditions. Separate measured
+curves can improve an approximate indication, but voltage plus a charging flag
+cannot resolve all states, especially near the constant-voltage charging
+plateau. Reaching 4.2 V while charging does not establish full charge; charge
+current and termination conditions also matter. See
+[Richtek's explanation of voltage-based gauging](https://www.richtek.com/Design%20Support/Technical%20Document/AN024?sc_lang=en).
+
+The built-in `lithium_ion_4v2` profile supplies a rough resting-cell curve only:
+
+```erlang
+{ok, 50} = apowers_battery:estimate_percent(3795, resting, lithium_ion_4v2),
+{error, {battery_curve_unavailable, charging}} =
+    apowers_battery:estimate_percent(4200, charging, lithium_ion_4v2).
+```
+
+It is a heuristic, not a characterized C3Card battery model. A resting estimate
+requires a cell that has relaxed without charging or significant load;
+[Analog Devices describes cell characterization and relaxation](https://www.analog.com/en/resources/design-notes/characterizing-a-lithiumion-li-cell-for-use-with-an-opencircuitvoltage-ocv-based-fuel-gauge.html).
+The legacy `estimate_percent/1,2` calls remain available and ignore operating
+state; `/2` also accepts an explicit curve. Use `/3` when charging state is known.
+
+### Estimating with a C-rate and charging flag
+
+For a simple approximate indication, call the shared C-rate helper directly:
+
+```erlang
+%% 300 mA net battery current / 2000 mAh capacity = 0.15C.
+{ok, Percent} = apowers_battery:estimate_percent_at_rate(3800, 0.15, true).
+```
+
+The third argument accepts `true` / `false` for `charging` / `not_charging`,
+or a state atom from the preceding API. The rate is the nonnegative magnitude
+of the assumed net battery current in the observed state. With the default
+model, `false` assumes a load of that magnitude; the flag itself does not
+establish current or prove the battery is discharging. If charging is 0.15C
+but the board load is 0.03C, pass 0.15 when charging and 0.03 when not charging.
+A configured charger limit does not establish net battery current, and actual
+charging current can taper near full charge.
+
+The helper interpolates voltage within the two surrounding C-rate curves,
+then interpolates their percentages in C-rate, rounding to the nearest integer.
+It returns an unsupported-rate error outside the supplied range and an
+unavailable-curve error for unknown or missing states.
+
+The default `illustrative_lithium_ion_4v2` family is **uncalibrated**. It uses
+the existing resting heuristic at 0C and shifts its voltage points by +200 mV
+for charging or -200 mV for load at the 1C reference. This shift is an explicit
+model assumption, equivalent to 100 mΩ for a 2 Ah cell; C-rate alone cannot
+determine it. The family supports 0–1C. Charging percentages cap at 99% as a
+display policy, not a measured threshold. These defaults are not characterized
+C3Card battery data.
+
+The C3Card example defaults to `c3card_power:run(0.15)` and includes `c_rate`
+and `soc_estimate` in its output. Its single rate assumes equal net-current
+magnitudes in both flag states. SoC estimates assume a connected battery:
+with the battery switch off, voltage at the sense node is not a cell SoC
+measurement. A live application with known battery absence should skip the
+estimator rather than interpret a clamped 0% as an empty battery. A live
+application can select its expected
+rate from the flag before calling the helper:
+
+```erlang
+{ok, #{voltage_mv := VoltageMv}} = apowers:measurement(Power, battery_voltage),
+{ok, #{charger := State}} = apowers:status(Power),
+CRate = case State of charging -> 0.15; _ -> 0.03 end,
+SocEstimate = apowers_battery:estimate_percent_at_rate(VoltageMv, CRate, State).
+```
+
+For measured curves, use `/4`. Each state maps to ordered
+`[{CRate, [{Millivolts, Percent}, ...]}, ...]` references; different rates may
+have different voltage breakpoints. A single reference supports its exact
+rate only. For example, after obtaining measured tables:
+
+```erlang
+Profile = #{
+    charging => [{0.1, ChargeAt01C}, {0.2, ChargeAt02C}],
+    not_charging => [{0.02, LoadAt002C}, {0.05, LoadAt005C}]
+},
+SocEstimate = apowers_battery:estimate_percent_at_rate(VoltageMv, CRate, State, Profile).
+```
+
+`c3card_power:run(CRate, Profile)` passes a custom family through to the helper.
 
 ## Capability-driven use
 
@@ -568,8 +755,9 @@ that may vary between models.
 ## Optional helpers
 
 - `apowers_tbeam:configure/1` applies the AXP192 LilyGO/TTGO T-Beam rail policy.
-- `apowers_battery:estimate_percent/1` provides a deliberately approximate,
-  voltage-only lithium-ion estimate for chips without a hardware percentage.
+- `apowers_battery:estimate_percent/3` selects a state-specific voltage-to-SoC
+  curve. Legacy `/1,2` calls ignore operating state and provide a deliberately
+  approximate resting-cell heuristic or interpolate a caller-supplied curve.
 
 ## Custom transports
 
@@ -598,8 +786,9 @@ APOWERS_MODELS=axp192 rebar3 compile
 APOWERS_MODELS=axp192 mix deps.compile apowers --force
 ```
 
-The accepted values are `axp192`, `axp202`, `axp2101`, `bq25896`, and
-`sy6970`; comma-separated combinations are supported. AXP192 and AXP202 builds
+The accepted values are `axp192`, `axp202`, `axp2101`, `bq25896`, `sy6970`, and
+`analog`; comma-separated combinations are supported. Board-specific C3Card
+setup stays in `examples/`. AXP192 and AXP202 builds
 also include their shared AXP19x register implementation. SY6970 builds include
 the register-compatible BQ25896 engine used for common operations. Clean before
 changing the selection (with `APOWERS_MODELS` unset so previously included

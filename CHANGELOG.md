@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Add a read-only analog battery backend with the unified measurement and status
+  APIs, voltage-divider scaling, optional configurable-polarity charging flags,
+  and an AtomVM C3Card example containing board-specific setup and configurable
+  illustrative SoC estimates from the shared C-rate helper.
+- Add validated custom voltage-to-SoC curves and state-specific estimation in
+  `apowers_battery:estimate_percent/3`. Missing charging, discharging, or
+  not-charging curves return an unavailable estimate instead of using the
+  resting-cell heuristic.
+- Add `apowers_battery:estimate_percent_at_rate/3,4` for voltage, C-rate, and
+  charging state. Interpolate state-specific curve families, with an explicitly
+  illustrative default and support for measured custom families. Configure the
+  C3Card example with a C-rate such as `c3card_power:run(0.15)`.
+- Add a flashable C3Card entrypoint with live serial telemetry every two seconds
+  and record an ESP32-C3 hardware smoke test and flash/restore instructions.
+- Keep analog battery-current direction unknown even with an asserted charge
+  flag, since it cannot establish battery presence or net current. Document the
+  C3Card battery-switch-off observation and the estimator's presence assumption.
+
 - Add an SY6970 charger and power-path backend with charger and VBUS policy,
   HVDCP negotiation, AICL, ADC telemetry, OTG, PumpX, BATFET, watchdog, fault,
   reset, and ship-mode controls.

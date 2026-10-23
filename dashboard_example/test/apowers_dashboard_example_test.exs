@@ -11,6 +11,8 @@ defmodule APowersDashboardExampleTest do
       {["power-key", "512", "6000", "1500", "false"], {:power_key, 512, 6000, 1500, false}},
       {["power-key", "512", "6000", "1500"], {:power_key, 512, 6000, 1500}},
       {["power-policy", "3000", "true", "true"], {:power_policy, 3000, true, true}},
+      {["boost-keep-on", "true"], {:boost_keep_on, true}},
+      {["boost-keep-on", "false"], {:boost_keep_on, false}},
       {["converter", "automatic", "pwm", "automatic", "true", "800"],
        {:converter, :automatic, :pwm, :automatic, true, 800}},
       {["converter", "automatic", "pwm", "automatic"],
@@ -46,6 +48,7 @@ defmodule APowersDashboardExampleTest do
       ["converter", "pwm", "invalid"],
       ["power-key", "512", "6000", "3000"],
       ["power-policy", "2500", "true", "true"],
+      ["boost-keep-on", "1"],
       ["backup-charger", "false", "3700", "100"]
     ]
 
@@ -100,6 +103,7 @@ defmodule APowersDashboardExampleTest do
           :apowers_axp2101,
           :apowers_bq25896,
           :apowers_bq27220,
+          :apowers_ip5306,
           :apowers_sy6970
         ],
         Code.ensure_loaded?(backend) do
@@ -296,6 +300,63 @@ defmodule APowersDashboardExampleTest do
         ] do
       :sys.replace_state(device, &Map.put(&1, :status, {:ok, %{charger: phase}}))
       assert {:ok, %{charging: ^expected}} = Dashboard.snapshot(device).power_status
+    end
+  end
+
+  @tag skip: not Code.ensure_loaded?(:apowers_ip5306)
+  test "IP5306 setup disables charging without changing power policy and retains status" do
+    for initial <- [0xFF, 0xFD] do
+      table = :apowers_test_transport.start(%{0x75 => %{0x00 => initial}})
+
+      {:ok, device} =
+        :apowers.start_link(%{
+          transport: :apowers_test_transport,
+          handle: table,
+          model: :ip5306,
+          retries: 0
+        })
+
+      try do
+        assert :ok = Dashboard.setup(device)
+        assert :apowers_test_transport.register(table, 0x75, 0x00) == initial - 0x10
+
+        for {charge, full, load, phase, charging} <- [
+              {0, 0x08, 0x04, :not_charging, false},
+              {0x08, 0, 0, :charging, true},
+              {0x08, 0x08, 0x04, :full, false}
+            ] do
+          :apowers_test_transport.put_register(table, 0x75, 0x70, charge)
+          :apowers_test_transport.put_register(table, 0x75, 0x71, full)
+          :apowers_test_transport.put_register(table, 0x75, 0x72, load)
+          snapshot = Dashboard.snapshot(device)
+
+          assert snapshot.model == {:ok, :ip5306}
+          assert snapshot.charging_enabled == {:ok, false}
+          assert {:ok, %{boost_keep_on_enabled: keep_on}} = snapshot.power_config
+          assert keep_on == (initial == 0xFF)
+
+          assert {:ok, %{charger: ^phase, full_charge: is_full, output_load: output_load}} =
+                   snapshot.device_status
+
+          assert is_full == (full == 0x08)
+          assert output_load == if(load == 0x04, do: :light, else: :heavy)
+
+          assert {:ok,
+                  %{
+                    charging: ^charging,
+                    battery_present: nil,
+                    battery_discharging: nil,
+                    vbus_present: nil
+                  }} = snapshot.power_status
+
+          assert {:error, _} = snapshot.battery_voltage_mv
+          assert {:error, _} = snapshot.battery_capacity_percent
+          assert snapshot.rails == {:ok, %{}}
+        end
+      after
+        :apowers.stop(device)
+        :apowers_test_transport.stop(table)
+      end
     end
   end
 

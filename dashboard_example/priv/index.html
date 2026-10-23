@@ -36,6 +36,8 @@ display: none !important;
 .capabilities-pending [data-requires],
 .capabilities-pending [data-requires-measurement],
 .capabilities-pending [data-requires-adc-rate],
+.capabilities-pending [data-requires-charger-option],
+.capabilities-pending [data-requires-power-option],
 .capabilities-pending [data-requires-backup-current] {
 display: none !important;
 }
@@ -798,17 +800,17 @@ flex-direction: column;
 </div>
 </div>
 <div class="control-group" data-requires="charger">
-<div class="control-head">
+<div class="control-head" data-requires-charger-option="current_ma">
 <span>Charging limit</span><strong id="charge-limit">—</strong>
 </div>
 <div id="charge-limit-options" class="control-options" data-control="charge-limit" data-path-prefix="/api/telemetry/charge-current/"></div>
-<p class="control-note">mA · Values come from the active device's charger capabilities.</p>
-<div class="control-head secondary-control">
+<p class="control-note" data-requires-charger-option="current_ma">mA · Values come from the active device's charger capabilities.</p>
+<div class="control-head secondary-control" data-requires-charger-option="target_mv">
 <span>Charge target</span><strong id="charge-target-voltage">—</strong>
 </div>
 <div id="charge-target-options" class="control-options" data-control="charge-target-voltage" data-path-prefix="/api/telemetry/charge-target-voltage/"></div>
-<p class="control-note">V · Unsafe high-voltage targets require confirmation and a cell rated for them.</p>
-<div class="control-head secondary-control">
+<p class="control-note" data-requires-charger-option="target_mv">V · Unsafe high-voltage targets require confirmation and a cell rated for them.</p>
+<div class="control-head secondary-control" data-requires-measurement="battery_voltage">
 <span>Charge until</span><strong id="charge-until-state" data-state="idle">Idle</strong>
 </div>
 <form id="charge-until-form" class="charge-until-form" data-requires-measurement="battery_voltage">
@@ -826,6 +828,7 @@ flex-direction: column;
 <button class="control-option" type="button" data-control="charging" data-value="true" data-success="Charging enabled" data-post="/api/telemetry/charging/enable">Enable</button>
 <button class="control-option" type="button" data-control="charging" data-value="false" data-success="Charging disabled" data-post="/api/telemetry/charging/disable">Disable</button>
 </div>
+<p class="feature-warning" data-requires-power-option="boost_keep_on_enabled">IP5306 charge current and voltage cannot be checked or changed here. Verify the inherited settings and battery compatibility before enabling charging.</p>
 </div>
 </article>
 <article class="card input-card" data-requires-measurement="vbus">
@@ -946,6 +949,20 @@ data-confirm="Reset the accumulated charge counters?"
 <button class="feature-action secondary" data-feature-path="charging-led/blink_1hz">1 Hz</button>
 <button class="feature-action secondary" data-feature-path="charging-led/blink_4hz">4 Hz</button>
 <button class="feature-action secondary" data-feature-path="charging-led/on">On</button>
+</div>
+</article>
+<article class="card" data-requires-power-option="boost_keep_on_enabled">
+<h2 class="card-title"><span>Boost keep-on</span><span id="boost-keep-on-state">—</span></h2>
+<form id="boost-keep-on-form" class="feature-form">
+<label>Keep-on policy
+<select id="boost-keep-on"><option value="true">Enabled</option><option value="false">Automatic power management</option></select>
+</label>
+<button type="submit">Apply keep-on policy</button>
+</form>
+<p class="feature-warning">Clearing keep-on may power off a lightly loaded board. This is not an immediate shutdown command. Verify board-specific recovery first.</p>
+<div class="feature-status">
+<span>Full-charge flag<strong id="full-charge-state">—</strong></span>
+<span>Output load<strong id="output-load-state">—</strong></span>
 </div>
 </article>
 <article class="card" data-requires="battery_detection">
@@ -1400,6 +1417,12 @@ function applyCapabilities(capabilities) {
   document.querySelectorAll("[data-requires-power-key-option]").forEach((node) => {
     node.hidden = !Object.hasOwn(objectValue(capabilities.power_key), node.dataset.requiresPowerKeyOption);
   });
+  document.querySelectorAll("[data-requires-charger-option]").forEach((node) => {
+    node.hidden = !Object.hasOwn(objectValue(capabilities.charger), node.dataset.requiresChargerOption);
+  });
+  document.querySelectorAll("[data-requires-power-option]").forEach((node) => {
+    node.hidden = !Object.hasOwn(objectValue(capabilities.power), node.dataset.requiresPowerOption);
+  });
   document.querySelectorAll("[data-requires-rail]").forEach((node) => {
     node.hidden = !Object.hasOwn(objectValue(capabilities.rails), node.dataset.requiresRail);
   });
@@ -1457,7 +1480,11 @@ function renderTelemetry(data) {
     "charging-status",
     power.charging,
     "Charging",
-    batteryPresent ? "Not charging" : "Charge unavailable",
+    objectValue(data.device_status).charger === "full"
+      ? "Full"
+      : batteryPresent || capabilities.model === "ip5306"
+        ? "Not charging"
+        : "Charge unavailable",
     "Charge state unknown"
   );
   setBadge("vbus-status", power.vbus_good, "VBUS good", "VBUS unavailable", "VBUS unknown");
@@ -1604,6 +1631,11 @@ function renderTelemetry(data) {
   setText("charging-led-state", chargingLed.mode ? humanize(chargingLed.mode) : "Unavailable");
 
   const powerConfig = objectValue(data.power_config);
+  setText("boost-keep-on-state", booleanLabel(powerConfig.boost_keep_on_enabled));
+  setFormValue("boost-keep-on", powerConfig.boost_keep_on_enabled);
+  const deviceStatus = objectValue(data.device_status);
+  setText("full-charge-state", deviceStatus.full_charge === true ? "Set" : deviceStatus.full_charge === false ? "Clear" : "Unknown");
+  setText("output-load-state", deviceStatus.output_load ? humanize(deviceStatus.output_load) : "Unknown");
   setText("power-down-state", measurement(powerConfig.power_down_voltage_mv, "mV"));
   setText("thermal-shutdown-state", booleanLabel(powerConfig.over_temperature_shutdown_enabled));
   setFormValue("power-down-voltage", powerConfig.power_down_voltage_mv);
@@ -1784,6 +1816,12 @@ bindFeatureForm(
     return parts.join("/");
   },
   "Power-key policy applied"
+);
+bindFeatureForm(
+  "boost-keep-on-form",
+  () => `boost-keep-on/${element("boost-keep-on").value}`,
+  "Boost keep-on policy applied",
+  () => "Change boost keep-on policy? Clearing it may power off this board under light load. Verify recovery before continuing."
 );
 bindFeatureForm(
   "power-policy-form",

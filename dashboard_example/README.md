@@ -2,7 +2,7 @@
 
 This AtomVM/Elixir example starts one APowers device, joins Wi-Fi, and serves a
 live dashboard. It defaults to an AXP192 on a LilyGO/TTGO T-Beam, and can be
-built for the AXP202, AXP2101, BQ25896, BQ27220, or SY6970 instead.
+built for the AXP202, AXP2101, BQ25896, BQ27220, IP5306_I2C, or SY6970 instead.
 
 The page reads `apowers:capabilities/1` from the running device and renders the
 controls, rails, and feature cards that device supports. Unsupported cards are
@@ -26,6 +26,7 @@ remain available through the APowers API and the raw JSON endpoint.
 | AXP2101 | `0x34` | `:generic` | All ADC channels, charging disabled at 100 mA / 4.10 V, 500 mA VBUS limit, battery detection, watchdog disabled |
 | BQ25896 | `0x6B` | `:generic` | Continuous ADC, charging disabled at 64 mA / 4.096 V, watchdog disabled |
 | BQ27220 | `0x55` | `:generic` | Read-only fuel gauge; no charger or rail controls |
+| IP5306_I2C | `0x75` | `:generic` | Charging disabled; inherited charge limits and boost keep-on policy unchanged; charge/full/load flags and guarded keep-on control |
 | SY6970 | `0x6A` | `:generic` | Continuous ADC, charging disabled at 64 mA / 4.096 V, watchdog disabled |
 
 A `:generic` board profile does not configure rails, protected rails, or any
@@ -33,12 +34,19 @@ other board-specific power policy. Confirm the rail map and battery settings for
 the exact board before enabling charging or changing power policy. The T-Beam
 profile remains the default only when the selected model is the AXP192.
 
-The AXP202, AXP2101, BQ25896, BQ27220, and SY6970 paths are covered by the
+The AXP202, AXP2101, BQ25896, BQ27220, IP5306, and SY6970 paths are covered by the
 library's register tests, but this dashboard has only been exercised on AXP192
 T-Beam hardware. Verify the I2C pins, address, board power, and charging limits
 on each target before relying on it. Battery percentage comes from the device
 when it reports one; otherwise the page shows the library's voltage-based
 resting estimate, which is not a substitute for a characterized fuel gauge.
+
+IP5306 requires the customized I2C variant, not the standard IP5306. Its identity
+is unverified; selecting the correct chip is the caller's responsibility. No
+battery voltage, current, percentage, presence, or VBUS telemetry is available.
+The page shows unavailable readings rather than inventing them, and hides
+charge-current, voltage-target, software-cutoff, ADC, sleep, and shutdown controls.
+The full-charge flag is displayed independently of the charging indication.
 
 The example runs one APowers process. A BQ27220 fuel gauge can be monitored on
 its own here; pairing it with a charger requires two APowers processes and a
@@ -54,7 +62,7 @@ them before compiling, and clean the build after changing them.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `APOWERS_DASHBOARD_MODEL` | `axp192` | `axp192`, `axp202`, `axp2101`, `bq25896`, `bq27220`, or `sy6970` |
+| `APOWERS_DASHBOARD_MODEL` | `axp192` | `axp192`, `axp202`, `axp2101`, `bq25896`, `bq27220`, `ip5306`, or `sy6970` |
 | `APOWERS_DASHBOARD_BOARD` | `auto` | `auto`, `generic`, or `tbeam`; `tbeam` requires `axp192` |
 | `APOWERS_DASHBOARD_ADDRESS` | backend default | I2C address in decimal or `0x` form |
 | `APOWERS_DASHBOARD_SDA` | `21` | I2C SDA GPIO |
@@ -102,6 +110,7 @@ Common model selections:
 APOWERS_MODELS=axp202 APOWERS_DASHBOARD_MODEL=axp202
 APOWERS_MODELS=bq25896 APOWERS_DASHBOARD_MODEL=bq25896
 APOWERS_MODELS=bq27220 APOWERS_DASHBOARD_MODEL=bq27220
+APOWERS_MODELS=ip5306 APOWERS_DASHBOARD_MODEL=ip5306
 APOWERS_MODELS=sy6970 APOWERS_DASHBOARD_MODEL=sy6970
 ```
 
@@ -139,6 +148,12 @@ supports every voltage and current selected in the dashboard. Charge-current,
 charge-target, and VBUS options are generated from the active device's
 capabilities; targets the backend reports as unsafe require an extra browser
 confirmation and are only for a cell explicitly rated for them.
+
+IP5306 exposes only charger enable, not charge-current or voltage settings.
+Verify the inherited hardware settings and battery compatibility before enabling
+charging. Clearing boost keep-on permits automatic power management and may
+power off a lightly loaded board; it is not an immediate shutdown command.
+Changing keep-on requires confirmation. Verify recovery on the exact board.
 
 Advanced power-policy and backup-cell changes require an extra browser
 confirmation. Never enable the backup charger for a primary coin cell. The GPIO

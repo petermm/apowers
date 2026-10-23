@@ -746,8 +746,9 @@ lightly loaded board to power off. Validate recovery on the exact board.
 No voltage/current ADC is available, and the undocumented `0x78` LED-level
 register is not exposed as battery percentage. `measurements/1` and `rails/1`
 return empty maps. Charge current/voltage settings, OTG, interrupts, sleep,
-and shutdown are deliberately unsupported. The dashboard example does not
-currently offer IP5306 selection.
+and shutdown are deliberately unsupported. The dashboard example supports
+IP5306 selection, charge/full/load status, charger enable, and guarded boost
+keep-on control; see its [configuration and safety notes](dashboard_example/README.md).
 
 ## SY6970 charger and power path
 

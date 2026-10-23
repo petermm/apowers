@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Support IP5306 in the dashboard example, with charging disabled at setup,
+  charge/full/load telemetry, and a guarded boost keep-on control. Hide
+  unsupported charge settings and software cutoff controls.
+
 - Add an explicit-only IP5306_I2C backend at `0x75`, with unverified identity,
   read-only startup, charging/full/load status, charger enable, and boost
   keep-on policy. Leave undocumented percentage, ADC, sleep, and shutdown

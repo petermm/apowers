@@ -29,7 +29,6 @@ capabilities() ->
         charger => #{enabled => boolean},
         power => #{boost_keep_on_enabled => boolean},
         measurements => [],
-        interrupts => [],
         features => []
     }.
 

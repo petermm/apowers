@@ -181,7 +181,7 @@ defmodule APowersDashboardExample do
     :apowers.configure_adc(pmic, %{conversion_mode: :continuous})
   end
 
-  defp configure_measurements(_pmic, :bq27220), do: :ok
+  defp configure_measurements(_pmic, model) when model in [:bq27220, :ip5306], do: :ok
 
   defp configure_charger_defaults(pmic, model) when model in [:axp192, :axp202] do
     :apowers.configure_charger(pmic, %{
@@ -204,6 +204,10 @@ defmodule APowersDashboardExample do
 
   defp configure_charger_defaults(pmic, model) when model in [:bq25896, :sy6970] do
     :apowers.configure_charger(pmic, %{enabled: false, current_ma: 64, target_mv: 4_096})
+  end
+
+  defp configure_charger_defaults(pmic, :ip5306) do
+    :apowers.configure_charger(pmic, %{enabled: false})
   end
 
   defp configure_charger_defaults(_pmic, :bq27220), do: :ok
@@ -476,6 +480,7 @@ defmodule APowersDashboardExample do
     %{
       timestamp_seconds: :erlang.system_time(:second),
       model: :apowers.model(pmic),
+      device_status: status,
       power_status: dashboard_power_status(status),
       output_status: dashboard_output_status(rails),
       rails: rails,
@@ -596,7 +601,7 @@ defmodule APowersDashboardExample do
        do: true
 
   defp charging_flag(%{charger: charger})
-       when charger in [:not_charging, :complete, :standby, :stopped, :no_battery],
+       when charger in [:not_charging, :full, :complete, :standby, :stopped, :no_battery],
        do: false
 
   defp charging_flag(_status), do: nil
@@ -604,6 +609,8 @@ defmodule APowersDashboardExample do
   defp battery_presence(%{battery: :present}), do: true
   defp battery_presence(%{battery: :absent}), do: false
   defp battery_presence(_status), do: nil
+
+  defp discharging_flag(%{battery_current_direction: :unknown}), do: nil
 
   defp discharging_flag(%{battery_current_direction: direction}),
     do: direction == :discharging
@@ -967,6 +974,10 @@ defmodule APowersDashboardExample do
       power_off_press_ms: power_off_ms,
       long_press_irq_ms: irq_ms
     })
+  end
+
+  defp apply_feature_control(pmic, {:boost_keep_on, enabled}) do
+    :apowers.configure_power(pmic, %{boost_keep_on_enabled: enabled})
   end
 
   defp apply_feature_control(
@@ -1351,6 +1362,12 @@ defmodule APowersDashboardExample do
     end
   end
 
+  defp parse_feature_control([<<"boost-keep-on">>, enabled]) do
+    with {:ok, value} <- parse_boolean(enabled) do
+      {:ok, {:boost_keep_on, value}}
+    end
+  end
+
   defp parse_feature_control([
          <<"power-policy">>,
          power_down,
@@ -1724,6 +1741,7 @@ defmodule APowersDashboardExample do
   defp model_label(:axp2101), do: ~c"AXP2101"
   defp model_label(:bq25896), do: ~c"BQ25896"
   defp model_label(:bq27220), do: ~c"BQ27220"
+  defp model_label(:ip5306), do: ~c"IP5306"
   defp model_label(:sy6970), do: ~c"SY6970"
   defp model_label(_model), do: ~c"APOWERS"
 

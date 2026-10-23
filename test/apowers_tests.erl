@@ -2149,6 +2149,7 @@ ip5306_transport_errors_test() ->
 ip5306_unsupported_features_test() ->
     with_pmic(16#75, #{}, ip5306, fun(Pmic, Table) ->
         Before = apowers_test_transport:operations(Table),
+        ?assertEqual({error, {unsupported, interrupts}}, apowers:capability(Pmic, interrupts)),
         ?assertEqual({ok, []}, apowers:capability(Pmic, measurements)),
         ?assertEqual({ok, #{}}, apowers:measurements(Pmic)),
         ?assertEqual({ok, #{}}, apowers:rails(Pmic)),

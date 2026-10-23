@@ -33,7 +33,7 @@ i2c = [
 interval_ms = env_int.("APOWERS_DASHBOARD_INTERVAL_MS", 5_000)
 http_port = env_int.("APOWERS_DASHBOARD_HTTP_PORT", 8080)
 
-supported_models = [:axp192, :axp202, :axp2101, :bq25896, :bq27220, :sy6970]
+supported_models = [:axp192, :axp202, :axp2101, :bq25896, :bq27220, :ip5306, :sy6970]
 supported_boards = [:auto, :generic, :tbeam]
 
 unless model in supported_models do

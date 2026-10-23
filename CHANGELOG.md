@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Make the AtomVM dashboard example configurable for the AXP202, AXP2101,
+  BQ25896, BQ27220, and SY6970 as well as the default AXP192 T-Beam. Select the
+  model, board profile, I2C pins, address, sampling interval, and HTTP port at
+  compile time, serve a model-neutral `/api/telemetry` endpoint, and render or
+  hide controls, rails, and feature cards from the active capabilities.
+
 - Add a read-only BQ27220 fuel-gauge backend at I2C `0x55`. It reports CEDV
   state of charge, signed pack current, capacity, and temperature, and can run
   beside a separate BQ25896 charger process without writing that charger.

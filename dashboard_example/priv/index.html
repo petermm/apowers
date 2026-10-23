@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="dark" />
-<title>APowers · T-Beam Power Monitor</title>
+<title>APowers · Power Monitor</title>
 <script
 src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.10/dist/htmx.min.js"
 integrity="sha384-H5SrcfygHmAuTDZphMHqBJLc3FhssKjG7w/CeCpFReSfwBWDTKpkzPP8c+cLsK+V"
@@ -29,6 +29,15 @@ crossorigin="anonymous"
 }
 * {
 box-sizing: border-box;
+}
+[hidden] {
+display: none !important;
+}
+.capabilities-pending [data-requires],
+.capabilities-pending [data-requires-measurement],
+.capabilities-pending [data-requires-adc-rate],
+.capabilities-pending [data-requires-backup-current] {
+display: none !important;
 }
 body {
 min-height: 100vh;
@@ -288,6 +297,39 @@ background: #f4f7fb;
 }
 .control-option.htmx-request {
 opacity: 0.5;
+}
+.control-select {
+width: 100%;
+min-height: 36px;
+padding: 7px 9px;
+color: var(--text);
+border: 1px solid var(--border);
+border-radius: 9px;
+outline: none;
+background: #131922;
+font: inherit;
+font-size: 0.78rem;
+font-variant-numeric: tabular-nums;
+}
+.control-select:focus {
+border-color: var(--accent);
+box-shadow: 0 0 0 3px rgba(117, 189, 240, 0.11);
+}
+.control-apply {
+grid-column: 1 / -1;
+min-height: 34px;
+padding: 7px 12px;
+color: #111720;
+border: 1px solid #f4f7fb;
+border-radius: 9px;
+background: #f4f7fb;
+cursor: pointer;
+font: inherit;
+font-size: 0.72rem;
+font-weight: 750;
+}
+.control-apply:hover {
+background: #dcebf6;
 }
 .charge-until-form {
 display: grid;
@@ -706,13 +748,13 @@ flex-direction: column;
 }
 </style>
 </head>
-<body>
+<body class="capabilities-pending">
 <main class="shell">
 <header class="page-header">
 <div class="topbar">
 <a class="brand" href="https://atomvm.org/" target="_blank" rel="noreferrer" aria-label="AtomVM home">
 <span class="atomvm-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
-<span>AtomVM · AXP192</span>
+<span>AtomVM · <span id="model-label">Power</span></span>
 </a>
 <div id="connection" class="connection" aria-live="polite">
 <span class="dot"></span>
@@ -755,67 +797,45 @@ flex-direction: column;
 <span id="discharge-current" class="metric-value">—</span>
 </div>
 </div>
-<div class="control-group">
+<div class="control-group" data-requires="charger">
 <div class="control-head">
 <span>Charging limit</span><strong id="charge-limit">—</strong>
 </div>
-<div class="control-options charge-options">
-<button class="control-option" type="button" data-control="charge-limit" data-value="100" hx-post="/api/axp192/charge-current/100" hx-swap="none">100</button>
-<button class="control-option" type="button" data-control="charge-limit" data-value="190" hx-post="/api/axp192/charge-current/190" hx-swap="none">190</button>
-<button class="control-option" type="button" data-control="charge-limit" data-value="280" hx-post="/api/axp192/charge-current/280" hx-swap="none">280</button>
-<button class="control-option" type="button" data-control="charge-limit" data-value="360" hx-post="/api/axp192/charge-current/360" hx-swap="none">360</button>
-<button class="control-option" type="button" data-control="charge-limit" data-value="450" hx-post="/api/axp192/charge-current/450" hx-swap="none">450</button>
-<button class="control-option" type="button" data-control="charge-limit" data-value="550" hx-post="/api/axp192/charge-current/550" hx-swap="none">550</button>
-<button class="control-option" type="button" data-control="charge-limit" data-value="630" hx-post="/api/axp192/charge-current/630" hx-swap="none">630</button>
-<button class="control-option" type="button" data-control="charge-limit" data-value="700" hx-post="/api/axp192/charge-current/700" hx-swap="none">700</button>
-<button class="control-option" type="button" data-control="charge-limit" data-value="780" hx-post="/api/axp192/charge-current/780" hx-swap="none">780</button>
-<button class="control-option" type="button" data-control="charge-limit" data-value="880" hx-post="/api/axp192/charge-current/880" hx-swap="none">880</button>
-<button class="control-option" type="button" data-control="charge-limit" data-value="960" hx-post="/api/axp192/charge-current/960" hx-swap="none">960</button>
-<button class="control-option" type="button" data-control="charge-limit" data-value="1000" hx-post="/api/axp192/charge-current/1000" hx-swap="none">1000</button>
-<button class="control-option" type="button" data-control="charge-limit" data-value="1080" hx-post="/api/axp192/charge-current/1080" hx-swap="none">1080</button>
-<button class="control-option" type="button" data-control="charge-limit" data-value="1160" hx-post="/api/axp192/charge-current/1160" hx-swap="none">1160</button>
-<button class="control-option" type="button" data-control="charge-limit" data-value="1240" hx-post="/api/axp192/charge-current/1240" hx-swap="none">1240</button>
-<button class="control-option" type="button" data-control="charge-limit" data-value="1320" hx-post="/api/axp192/charge-current/1320" hx-swap="none">1320</button>
-</div>
-<p class="control-note">mA · Use a limit supported by the connected battery.</p>
+<div id="charge-limit-options" class="control-options" data-control="charge-limit" data-path-prefix="/api/telemetry/charge-current/"></div>
+<p class="control-note">mA · Values come from the active device's charger capabilities.</p>
 <div class="control-head secondary-control">
 <span>Charge target</span><strong id="charge-target-voltage">—</strong>
 </div>
-<div class="control-options four-options">
-<button class="control-option" type="button" data-control="charge-target-voltage" data-value="4100" data-success="Charge target set to 4.10 V" hx-post="/api/axp192/charge-target-voltage/4100" hx-swap="none">4.10</button>
-<button class="control-option" type="button" data-control="charge-target-voltage" data-value="4150" data-success="Charge target set to 4.15 V" hx-post="/api/axp192/charge-target-voltage/4150" hx-swap="none">4.15</button>
-<button class="control-option" type="button" data-control="charge-target-voltage" data-value="4200" data-success="Charge target set to 4.20 V" hx-post="/api/axp192/charge-target-voltage/4200" hx-swap="none">4.20</button>
-<button class="control-option" type="button" data-control="charge-target-voltage" data-value="4360" data-success="Charge target set to 4.36 V" hx-post="/api/axp192/charge-target-voltage/4360" hx-confirm="4.36 V is only safe for a high-voltage battery explicitly rated for it. Continue?" hx-swap="none">4.36</button>
-</div>
-<p class="control-note">V · 4.10 default. 4.36 is for compatible high-voltage batteries only.</p>
+<div id="charge-target-options" class="control-options" data-control="charge-target-voltage" data-path-prefix="/api/telemetry/charge-target-voltage/"></div>
+<p class="control-note">V · Unsafe high-voltage targets require confirmation and a cell rated for them.</p>
 <div class="control-head secondary-control">
 <span>Charge until</span><strong id="charge-until-state" data-state="idle">Idle</strong>
 </div>
-<form id="charge-until-form" class="charge-until-form">
+<form id="charge-until-form" class="charge-until-form" data-requires-measurement="battery_voltage">
 <label class="voltage-input">
 <input id="charge-until-voltage" type="number" min="2" max="4.1" step="0.01" value="4.10" inputmode="decimal" aria-label="Charge until voltage" />
 <span>V</span>
 </label>
 <button id="charge-until-button" class="charge-until-button" type="submit">Start charging</button>
 </form>
-<p class="control-note">Software cutoff checked every five seconds. Hardware ceiling stays at 4.10 V.</p>
+<p class="control-note" data-requires-measurement="battery_voltage">Software cutoff checked every five seconds. It does not replace the device's hardware charge target.</p>
 <div class="control-head secondary-control">
 <span>Charger</span><strong id="charging-enabled">—</strong>
 </div>
 <div class="control-options two-options">
-<button class="control-option" type="button" data-control="charging" data-value="true" data-success="Charging enabled" hx-post="/api/axp192/charging/enable" hx-swap="none">Enable</button>
-<button class="control-option" type="button" data-control="charging" data-value="false" data-success="Charging disabled" hx-post="/api/axp192/charging/disable" hx-swap="none">Disable</button>
+<button class="control-option" type="button" data-control="charging" data-value="true" data-success="Charging enabled" data-post="/api/telemetry/charging/enable">Enable</button>
+<button class="control-option" type="button" data-control="charging" data-value="false" data-success="Charging disabled" data-post="/api/telemetry/charging/disable">Disable</button>
 </div>
 </div>
 </article>
-<article class="card input-card">
+<article class="card input-card" data-requires-measurement="vbus">
 <h2 class="card-title"><span>Input power</span><span id="input-mode">—</span></h2>
 <div class="metrics">
 <div class="metric wide">
 <span class="metric-label">VBUS</span>
 <span id="vbus-reading" class="metric-value">—</span>
 </div>
-<div class="metric wide">
+<div class="metric wide" id="acin-metric" data-requires-measurement="acin">
 <span class="metric-label">ACIN</span>
 <span id="acin-reading" class="metric-value">—</span>
 </div>
@@ -824,19 +844,15 @@ flex-direction: column;
 <span id="system-voltage" class="metric-value">—</span>
 </div>
 </div>
-<div class="control-group">
+<div class="control-group" data-requires="vbus">
 <div class="control-head">
 <span>VBUS input limit</span><strong id="vbus-current-limit">—</strong>
 </div>
-<div class="control-options three-options">
-<button class="control-option" type="button" data-control="vbus-limit" data-value="100" data-success="VBUS limit set to 100 mA" hx-post="/api/axp192/vbus-current-limit/100" hx-swap="none">100</button>
-<button class="control-option" type="button" data-control="vbus-limit" data-value="500" data-success="VBUS limit set to 500 mA" hx-post="/api/axp192/vbus-current-limit/500" hx-swap="none">500</button>
-<button class="control-option" type="button" data-control="vbus-limit" data-value="unlimited" data-success="VBUS input limit disabled" hx-post="/api/axp192/vbus-current-limit/unlimited" hx-swap="none">Unlimited</button>
-</div>
-<p class="control-note">mA · 500 recommended. Unlimited requires a capable USB supply.</p>
+<div id="vbus-limit-options" class="control-options" data-control="vbus-limit" data-path-prefix="/api/telemetry/vbus-current-limit/"></div>
+<p class="control-note">mA · Values come from the active device's input-power capabilities.</p>
 </div>
 </article>
-<article class="card counter-card">
+<article class="card counter-card" id="counter-card" data-requires="coulomb_counter">
 <h2 class="card-title"><span>Charge counter</span><span id="coulomb-state">—</span></h2>
 <div class="hero-value">
 <strong id="coulomb-net">—</strong><span>mAh balance</span>
@@ -856,8 +872,8 @@ flex-direction: column;
 <span>Accumulation</span><strong>Since reset</strong>
 </div>
 <div class="control-options two-options">
-<button class="control-option" type="button" data-control="coulomb-state" data-value="running" data-success="Charge counter resumed" hx-post="/api/axp192/coulomb/resume" hx-swap="none">Resume</button>
-<button class="control-option" type="button" data-control="coulomb-state" data-value="suspended" data-success="Charge counter paused" hx-post="/api/axp192/coulomb/pause" hx-swap="none">Pause</button>
+<button class="control-option" type="button" data-control="coulomb-state" data-value="running" data-success="Charge counter resumed" data-post="/api/telemetry/coulomb/resume">Resume</button>
+<button class="control-option" type="button" data-control="coulomb-state" data-value="suspended" data-success="Charge counter paused" data-post="/api/telemetry/coulomb/pause">Pause</button>
 </div>
 </div>
 <div class="counter-actions">
@@ -865,31 +881,23 @@ flex-direction: column;
 id="coulomb-reset"
 class="reset-button"
 type="button"
-hx-post="/api/axp192/coulomb/reset"
-hx-swap="none"
-hx-confirm="Reset the accumulated charge counters?"
+data-success="Charge counter reset"
+data-post="/api/telemetry/coulomb/reset"
+data-confirm="Reset the accumulated charge counters?"
 >Reset charge counter</button>
 </div>
 </article>
-<article class="card rails-card">
+<article class="card rails-card" id="rails-card" hidden>
 <h2 class="card-title"><span>Power outputs</span><span>Rail state</span></h2>
-<div class="rail-grid">
-<div id="rail-dcdc1" class="rail">DCDC1</div>
-<div id="rail-dcdc2" class="rail">DCDC2</div>
-<div id="rail-dcdc3" class="rail">DCDC3</div>
-<div id="rail-ldo2" class="rail">LDO2</div>
-<div id="rail-ldo3" class="rail">LDO3</div>
-<div id="rail-ldoio" class="rail">LDOIO</div>
-<div id="rail-exten" class="rail">EXTEN</div>
-</div>
+<div id="rail-grid" class="rail-grid"></div>
 </article>
 <article class="card pmic-card">
-<h2 class="card-title"><span>PMIC</span><span>AXP192</span></h2>
+<h2 class="card-title"><span id="device-card-title">Device</span><span id="pmic-model-title">—</span></h2>
 <div class="hero-value">
 <strong id="temperature">—</strong><span>°C</span>
 </div>
 <div class="metrics">
-<div class="metric">
+<div class="metric" id="adc-rate-metric" data-requires-adc-rate>
 <span class="metric-label">ADC sample rate</span>
 <span id="adc-rate" class="metric-value">—</span>
 </div>
@@ -902,19 +910,19 @@ hx-confirm="Reset the accumulated charge counters?"
 </section>
 <section class="feature-intro" aria-labelledby="feature-lab-title">
 <div>
-<h1 id="feature-lab-title">AXP192 feature lab</h1>
-<p>Capability-driven controls for the rest of APowers. Values come from the live PMIC, and every submitted value is validated by the library before a register is changed.</p>
+<h1 id="feature-lab-title">Feature lab</h1>
+<p>Capability-driven controls for the rest of APowers. Values come from the live device, and every submitted value is validated by the library before a register is changed. Controls the active device does not support are hidden.</p>
 </div>
 <span id="feature-count" class="feature-count">Loading capabilities</span>
 </section>
 <section class="grid feature-grid">
 <article class="card wide-card">
-<h2 class="card-title"><span>Detected capabilities</span><span id="capability-model">AXP192</span></h2>
+<h2 class="card-title"><span>Detected capabilities</span><span id="capability-model">—</span></h2>
 <p class="control-note">This list is generated from <code>apowers:capabilities/1</code>, not hard-coded feature detection.</p>
 <div id="feature-tags" class="feature-tags"></div>
 <p class="control-note">Protected rails: <strong id="protected-rails-state">—</strong>. The library rejects attempts to disable them.</p>
 </article>
-<article class="card">
+<article class="card" data-requires="power_key">
 <h2 class="card-title"><span>Power key</span><span id="power-key-summary">—</span></h2>
 <form id="power-key-form" class="feature-form">
 <label>Power-on press
@@ -926,13 +934,13 @@ hx-confirm="Reset the accumulated charge counters?"
 <label>Long-press IRQ
 <select id="power-key-irq"><option value="1000">1 s</option><option value="1500">1.5 s</option><option value="2000">2 s</option><option value="2500">2.5 s</option></select>
 </label>
-<label>Long press powers off
+<label data-requires-power-key-option="long_press_power_off_enabled">Long press powers off
 <select id="power-key-long-off"><option value="true">Enabled</option><option value="false">Disabled</option></select>
 </label>
 <button type="submit">Apply power-key policy</button>
 </form>
-<div class="control-head secondary-control"><span>Charging LED</span><strong id="charging-led-state">—</strong></div>
-<div class="feature-actions">
+<div class="control-head secondary-control" data-requires="charging_led"><span>Charging LED</span><strong id="charging-led-state">—</strong></div>
+<div class="feature-actions" data-requires="charging_led">
 <button class="feature-action secondary" data-feature-path="charging-led/charger">Charger</button>
 <button class="feature-action secondary" data-feature-path="charging-led/off">Off</button>
 <button class="feature-action secondary" data-feature-path="charging-led/blink_1hz">1 Hz</button>
@@ -940,7 +948,7 @@ hx-confirm="Reset the accumulated charge counters?"
 <button class="feature-action secondary" data-feature-path="charging-led/on">On</button>
 </div>
 </article>
-<article class="card">
+<article class="card" data-requires="battery_detection">
 <h2 class="card-title"><span>Power policy</span><span>Guarded</span></h2>
 <form id="power-policy-form" class="feature-form">
 <label>Power-down voltage
@@ -960,16 +968,17 @@ hx-confirm="Reset the accumulated charge counters?"
 <span>Thermal shutdown<strong id="thermal-shutdown-state">—</strong></span>
 </div>
 </article>
-<article class="card wide-card">
-<h2 class="card-title"><span>DCDC modes and ADC</span><span id="converter-summary">—</span></h2>
-<form id="converter-form" class="feature-form three-column">
-<label>DCDC1 work mode<select id="dcdc1-mode"><option value="automatic">Automatic</option><option value="pwm">Forced PWM</option></select></label>
+<article class="card wide-card" data-requires="dcdc_work_modes">
+<h2 class="card-title"><span>DCDC modes</span><span id="converter-summary">—</span></h2>
+<form id="converter-form" class="feature-form three-column" data-requires="dcdc_work_modes">
+<label data-requires-rail="dcdc1">DCDC1 work mode<select id="dcdc1-mode"><option value="automatic">Automatic</option><option value="pwm">Forced PWM</option></select></label>
 <label>DCDC2 work mode<select id="dcdc2-mode"><option value="automatic">Automatic</option><option value="pwm">Forced PWM</option></select></label>
 <label>DCDC3 work mode<select id="dcdc3-mode"><option value="automatic">Automatic</option><option value="pwm">Forced PWM</option></select></label>
-<label>DCDC2 voltage ramp<select id="dcdc2-ramp-enabled"><option value="true">Enabled</option><option value="false">Disabled</option></select></label>
-<label>Ramp speed<select id="dcdc2-ramp-rate"><option value="1600">1600 µV/µs</option><option value="800">800 µV/µs</option></select></label>
+<label data-requires="dcdc_voltage_ramp">DCDC2 voltage ramp<select id="dcdc2-ramp-enabled"><option value="true">Enabled</option><option value="false">Disabled</option></select></label>
+<label data-requires="dcdc_voltage_ramp">Ramp speed<select id="dcdc2-ramp-rate"><option value="1600">1600 µV/µs</option><option value="800">800 µV/µs</option></select></label>
 <button type="submit">Apply converter policy</button>
 </form>
+<div data-requires-adc-rate>
 <div class="control-head secondary-control"><span>ADC sample rate</span><strong id="feature-adc-rate">—</strong></div>
 <div class="feature-actions">
 <button class="feature-action secondary" data-feature-path="adc-rate/25" data-confirm="Changing ADC rate resets the accumulated charge counter. Continue?">25 Hz</button>
@@ -977,40 +986,41 @@ hx-confirm="Reset the accumulated charge counters?"
 <button class="feature-action secondary" data-feature-path="adc-rate/100" data-confirm="Changing ADC rate resets the accumulated charge counter. Continue?">100 Hz</button>
 <button class="feature-action secondary" data-feature-path="adc-rate/200" data-confirm="Changing ADC rate resets the accumulated charge counter. Continue?">200 Hz</button>
 </div>
+</div>
 <div class="feature-status">
 <span>TS-pin voltage<strong id="ts-voltage">—</strong></span>
 <span>ADC channels<strong id="adc-channel-count">—</strong></span>
 </div>
 </article>
-<article class="card">
+<article class="card" data-requires="timer interrupts">
 <h2 class="card-title"><span>Timer and interrupts</span><span id="timer-state">—</span></h2>
-<form id="timer-form" class="feature-form">
+<form id="timer-form" class="feature-form" data-requires="timer">
 <label>Timer minutes<input id="timer-minutes" type="number" min="1" max="127" step="1" value="10" /></label>
 <button type="submit">Start timer</button>
 </form>
 <div class="feature-actions">
-<button class="feature-action secondary" data-feature-path="timer/disabled">Disable timer</button>
-<button class="feature-action secondary" data-feature-path="timer/clear">Clear timeout flag</button>
-<button class="feature-action secondary" data-feature-path="interrupts/monitor">Monitor dashboard events</button>
-<button class="feature-action secondary" data-feature-path="interrupts/disable">Disable all IRQs</button>
-<button class="feature-action secondary" data-feature-path="interrupts/clear">Acknowledge pending</button>
+<button class="feature-action secondary" data-feature-path="timer/disabled" data-requires="timer">Disable timer</button>
+<button class="feature-action secondary" data-feature-path="timer/clear" data-requires="timer">Clear timeout flag</button>
+<button class="feature-action secondary" data-feature-path="interrupts/monitor" data-requires="interrupts">Monitor dashboard events</button>
+<button class="feature-action secondary" data-feature-path="interrupts/disable" data-requires="interrupts">Disable all IRQs</button>
+<button class="feature-action secondary" data-feature-path="interrupts/clear" data-requires="interrupts">Acknowledge pending</button>
 </div>
 <div class="feature-status">
 <span>Enabled interrupts<strong id="interrupt-mask-state">—</strong></span>
 <span>Pending interrupts<strong id="interrupt-status-state">—</strong></span>
 </div>
 </article>
-<article class="card">
+<article class="card" data-requires="backup_charger">
 <h2 class="card-title"><span>Backup-cell charger</span><span id="backup-charger-state">—</span></h2>
 <form id="backup-charger-form" class="feature-form">
 <label>State<select id="backup-enabled"><option value="false">Disabled</option><option value="true">Enabled</option></select></label>
-<label>Target<select id="backup-target"><option value="2500">2.5 V</option><option value="3000">3.0 V</option><option value="3100">3.1 V</option><option value="3600">3.6 V</option></select></label>
-<label>Current<select id="backup-current"><option value="50">50 µA</option><option value="100">100 µA</option><option value="200">200 µA</option><option value="400">400 µA</option></select></label>
+<label>Target<select id="backup-target"></select></label>
+<label data-requires-backup-current>Current<select id="backup-current"><option value="50">50 µA</option><option value="100">100 µA</option><option value="200">200 µA</option><option value="400">400 µA</option></select></label>
 <button type="submit">Apply backup charger</button>
 </form>
 <p class="feature-warning">Enable only for a rechargeable backup cell rated for the selected voltage and current. Never charge a primary coin cell.</p>
 </article>
-<article class="card wide-card">
+<article class="card wide-card" data-requires="gpio">
 <h2 class="card-title"><span>GPIO and PWM lab</span><span>GPIO1 / GPIO2 only</span></h2>
 <p class="control-note">The dashboard deliberately limits writes to GPIO1 and GPIO2. GPIO0, GPIO3, GPIO4, and GPIO5 share board-critical functions but remain visible in telemetry.</p>
 <form id="gpio-form" class="feature-form three-column">
@@ -1019,7 +1029,7 @@ hx-confirm="Reset the accumulated charge counters?"
 <label>Mode setting<select id="gpio-setting"></select></label>
 <button type="submit">Configure GPIO</button>
 </form>
-<form id="pwm-form" class="feature-form three-column">
+<form id="pwm-form" class="feature-form three-column" data-requires="pwm">
 <label>PWM pin<select id="pwm-pin"><option value="gpio1">GPIO1</option><option value="gpio2">GPIO2</option></select></label>
 <label>Clock divider<input id="pwm-divider" type="number" min="1" max="256" value="10" /></label>
 <label>Period ticks<input id="pwm-period" type="number" min="1" max="255" value="100" /></label>
@@ -1032,20 +1042,20 @@ hx-confirm="Reset the accumulated charge counters?"
 <span>Shared pins<strong id="shared-gpio-state">—</strong></span><span>GPIO ADC<strong id="gpio-adc-state">—</strong></span>
 </div>
 </article>
-<article class="card">
-<h2 class="card-title"><span>Scratch storage</span><span>6 bytes retained</span></h2>
+<article class="card" data-requires="scratch_buffer">
+<h2 class="card-title"><span>Scratch storage</span><span id="scratch-size-label">— bytes retained</span></h2>
 <form id="scratch-form" class="feature-form">
 <label>Hex bytes<input id="scratch-hex" type="text" maxlength="12" pattern="[0-9A-Fa-f]{0,12}" placeholder="A1B2C3D4E5F6" /></label>
 <button type="submit">Write from offset 0</button>
 </form>
 <div class="feature-status"><span>Current contents<strong id="scratch-state">—</strong></span><span>Format<strong>Uppercase hex</strong></span></div>
 </article>
-<article class="card">
+<article class="card" data-requires="sleep shutdown">
 <h2 class="card-title"><span>Device power actions</span><span>Danger zone</span></h2>
 <p class="control-note">These actions intentionally stop the live dashboard. Recovery depends on the board wiring and external power.</p>
 <div class="feature-actions">
-<button class="feature-action danger" data-feature-path="power-action/sleep" data-success="Sleep command sent; the dashboard may disconnect" data-confirm="Put the PMIC to sleep? The dashboard will disconnect and board-specific wake behavior must be verified.">Sleep PMIC</button>
-<button class="feature-action danger" data-feature-path="power-action/shutdown" data-success="Shutdown command sent; the dashboard will disconnect" data-confirm="Shut down the PMIC now? The dashboard will disconnect and external power may be required to recover.">Shut down PMIC</button>
+<button class="feature-action danger" data-feature-path="power-action/sleep" data-requires="sleep" data-success="Sleep command sent; the dashboard may disconnect" data-confirm="Put the PMIC to sleep? The dashboard will disconnect and board-specific wake behavior must be verified.">Sleep PMIC</button>
+<button class="feature-action danger" data-feature-path="power-action/shutdown" data-requires="shutdown" data-success="Shutdown command sent; the dashboard will disconnect" data-confirm="Shut down the PMIC now? The dashboard will disconnect and external power may be required to recover.">Shut down PMIC</button>
 </div>
 </article>
 </section>
@@ -1054,12 +1064,12 @@ hx-confirm="Reset the accumulated charge counters?"
 <pre id="raw-json">Waiting for data…</pre>
 </details>
 <footer>
-<span>APowers telemetry · updates every five seconds using HTMX.</span>
-<a href="/api/axp192">Open JSON endpoint</a>
+<span>APowers telemetry · updates automatically using HTMX.</span>
+<a href="/api/telemetry">Open JSON endpoint</a>
 </footer>
 <div
 id="telemetry-poller"
-hx-get="/api/axp192"
+hx-get="/api/telemetry"
 hx-trigger="load, every 5s"
 hx-swap="none"
 hx-indicator="#poll-indicator"
@@ -1068,516 +1078,829 @@ aria-hidden="true"
 </main>
 <script>
 const element = (id) => document.getElementById(id);
+const state = { capabilities: {}, controlSignature: null, scratchBytes: 6 };
+
 function isError(value) {
-return value && typeof value === "object" && Object.hasOwn(value, "error");
+  return value && typeof value === "object" && Object.hasOwn(value, "error");
 }
 function significant(value) {
-if (isError(value) || value === undefined || value === null) return "n/a";
-if (typeof value !== "number") return String(value);
-if (!Number.isFinite(value)) return "n/a";
-if (value === 0) return "0";
-return String(Number(value.toPrecision(4)));
+  if (isError(value) || value === undefined || value === null) return "n/a";
+  if (typeof value !== "number") return String(value);
+  if (!Number.isFinite(value)) return "n/a";
+  if (value === 0) return "0";
+  return String(Number(value.toPrecision(4)));
 }
 function measurement(value, unit) {
-const formatted = significant(value);
-return formatted === "n/a" ? formatted : `${formatted} ${unit}`;
+  const formatted = significant(value);
+  return formatted === "n/a" ? formatted : `${formatted} ${unit}`;
 }
 function scaledMeasurement(value, divisor, unit) {
-return typeof value === "number" ? measurement(value / divisor, unit) : "n/a";
+  return typeof value === "number" ? measurement(value / divisor, unit) : "n/a";
 }
 function counterMah(rawCount, sampleRate) {
-if (
-isError(rawCount) ||
-isError(sampleRate) ||
-typeof rawCount !== "number" ||
-typeof sampleRate !== "number" ||
-sampleRate <= 0
-) return null;
-return (65536 * 0.5 * rawCount) / 3600 / sampleRate;
+  if (
+    isError(rawCount) ||
+    isError(sampleRate) ||
+    typeof rawCount !== "number" ||
+    typeof sampleRate !== "number" ||
+    sampleRate <= 0
+  )
+    return null;
+  return (65536 * 0.5 * rawCount) / 3600 / sampleRate;
 }
 function setText(id, value) {
-element(id).textContent = value;
+  const node = element(id);
+  if (node) node.textContent = value;
 }
-function setBadge(id, state, goodText, badText, missingText) {
-const badge = element(id);
-badge.className = "badge";
-if (state === true) {
-badge.textContent = goodText;
-badge.classList.add("good");
-} else if (state === false) {
-badge.textContent = badText;
-badge.classList.add("warn");
-} else {
-badge.textContent = missingText;
-}
-}
-function setRail(name, enabled) {
-element(`rail-${name}`).classList.toggle("on", enabled === true);
+function setBadge(id, badgeState, goodText, badText, missingText) {
+  const badge = element(id);
+  if (!badge) return;
+  badge.className = "badge";
+  if (badgeState === true) {
+    badge.textContent = goodText;
+    badge.classList.add("good");
+  } else if (badgeState === false) {
+    badge.textContent = badText;
+    badge.classList.add("warn");
+  } else {
+    badge.textContent = missingText;
+  }
 }
 function setControlActive(control, value) {
-document.querySelectorAll(`[data-control="${control}"]`).forEach((button) => {
-const active = button.dataset.value === String(value);
-button.classList.toggle("active", active);
-button.setAttribute("aria-pressed", String(active));
-});
+  document
+    .querySelectorAll(`.control-option[data-control="${control}"]`)
+    .forEach((button) => {
+      const active = button.dataset.value === String(value);
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
+}
+function setChoiceValue(containerId, value) {
+  const container = element(containerId);
+  const select = container ? container.querySelector("select") : null;
+  if (select && !select.dataset.dirty && value !== undefined && value !== null && !isError(value)) {
+    select.value = String(value);
+  }
 }
 function objectValue(value) {
-return value && typeof value === "object" && !Array.isArray(value) && !isError(value)
-? value
-: {};
+  return value && typeof value === "object" && !Array.isArray(value) && !isError(value)
+    ? value
+    : {};
 }
 function listValue(value) {
-return Array.isArray(value) ? value : [];
+  return Array.isArray(value) ? value : [];
 }
 function humanize(value) {
-return String(value).replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+  return String(value).replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 function booleanLabel(value) {
-return value === true ? "Enabled" : value === false ? "Disabled" : "Unknown";
+  return value === true ? "Enabled" : value === false ? "Disabled" : "Unknown";
 }
 function setFormValue(id, value) {
-const input = element(id);
-if (value !== undefined && value !== null && document.activeElement !== input) {
-input.value = String(value);
-}
+  const input = element(id);
+  if (
+    input &&
+    value !== undefined &&
+    value !== null &&
+    !isError(value) &&
+    document.activeElement !== input
+  ) {
+    input.value = String(value);
+  }
 }
 function listLabel(value) {
-if (isError(value)) return "Unavailable";
-const values = listValue(value);
-return values.length === 0 ? "None" : values.map(humanize).join(", ");
+  if (isError(value)) return "Unavailable";
+  const values = listValue(value);
+  return values.length === 0 ? "None" : values.map(humanize).join(", ");
 }
 function describeGpio(value) {
-if (isError(value) || !value || typeof value !== "object") return "Unavailable";
-const details = [humanize(value.mode || "unknown")];
-if (value.output) details.push(humanize(value.output));
-if (value.pull) details.push(`pull ${humanize(value.pull).toLowerCase()}`);
-if (value.adc && typeof value.adc.microvolts === "number") {
-details.push(measurement(value.adc.microvolts / 1000, "mV"));
-}
-return details.join(" · ");
+  if (isError(value) || !value || typeof value !== "object") return "Unavailable";
+  const details = [humanize(value.mode || "unknown")];
+  if (value.output) details.push(humanize(value.output));
+  if (value.pull) details.push(`pull ${humanize(value.pull).toLowerCase()}`);
+  if (value.adc && typeof value.adc.microvolts === "number") {
+    details.push(measurement(value.adc.microvolts / 1000, "mV"));
+  }
+  return details.join(" · ");
 }
 function describePwm(value) {
-if (isError(value) || !value || typeof value !== "object") return "Unavailable";
-if (value.enabled !== true) return "Inactive";
-const duty = typeof value.duty_per_mille === "number"
-? `${significant(value.duty_per_mille / 10)}%`
-: "unknown duty";
-return `${measurement(value.frequency_hz, "Hz")} · ${duty}`;
+  if (isError(value) || !value || typeof value !== "object") return "Unavailable";
+  if (value.enabled !== true) return "Inactive";
+  const duty =
+    typeof value.duty_per_mille === "number"
+      ? `${significant(value.duty_per_mille / 10)}%`
+      : "unknown duty";
+  return `${measurement(value.frequency_hz, "Hz")} · ${duty}`;
 }
 function renderFeatureTags(features) {
-const container = element("feature-tags");
-container.textContent = "";
-features.forEach((feature) => {
-const tag = document.createElement("span");
-tag.textContent = humanize(feature);
-container.appendChild(tag);
-});
+  const container = element("feature-tags");
+  if (!container) return;
+  container.textContent = "";
+  features.forEach((feature) => {
+    const tag = document.createElement("span");
+    tag.className = "feature-tag";
+    tag.textContent = humanize(feature);
+    container.appendChild(tag);
+  });
 }
-function chargeUntilLabel(state, targetMv) {
-const target = typeof targetMv === "number" ? `${(targetMv / 1000).toFixed(2)} V` : null;
-if (state === "charging") return target ? `Charging to ${target}` : "Charging";
-if (state === "reached") return target ? `Reached ${target}` : "Reached";
-if (state === "no_battery") return "Stopped · no battery";
-if (state === "measurement_error") return "Stopped · read error";
-if (state === "control_error") return "Control error · retrying";
-return "Idle";
+function chargeUntilLabel(chargeState, targetMv) {
+  const target =
+    typeof targetMv === "number" ? `${(targetMv / 1000).toFixed(2)} V` : null;
+  if (chargeState === "charging") return target ? `Charging to ${target}` : "Charging";
+  if (chargeState === "reached") return target ? `Reached ${target}` : "Reached";
+  if (chargeState === "no_battery") return "Stopped · no battery";
+  if (chargeState === "measurement_error") return "Stopped · read error";
+  if (chargeState === "control_error") return "Control error · retrying";
+  return "Idle";
 }
+
+function featureList(capabilities) {
+  return listValue(capabilities.features);
+}
+function hasCapability(name, capabilities = state.capabilities) {
+  return featureList(capabilities).includes(name) || Object.hasOwn(capabilities, name);
+}
+function measurementList(capabilities = state.capabilities) {
+  return listValue(capabilities.measurements);
+}
+function capabilityValues(capability) {
+  if (Array.isArray(capability)) return capability;
+  const ranges = capability && Array.isArray(capability.ranges) ? capability.ranges : null;
+  if (!ranges) return null;
+  const values = [];
+  ranges.forEach(([minimum, maximum, step]) => {
+    for (let value = minimum; value <= maximum; value += step) values.push(value);
+  });
+  return values;
+}
+function capabilityHas(capability, value) {
+  const values = capabilityValues(capability);
+  return values !== null && values.some((candidate) => String(candidate) === String(value));
+}
+function formatCurrent(value) {
+  return String(value) === "unlimited" ? "Unlimited" : `${value} mA`;
+}
+function formatTarget(value) {
+  return `${(Number(value) / 1000).toFixed(2)} V`;
+}
+function renderChoiceControl(containerId, capability, formatter, pathPrefix, success, options) {
+  const container = element(containerId);
+  if (!container) return;
+  container.textContent = "";
+  const values = capabilityValues(capability);
+  if (!values || values.length === 0) {
+    container.hidden = true;
+    return;
+  }
+  container.hidden = false;
+  const unsafe = options.unsafe;
+  const unsafePrompt = (value) =>
+    `${formatter(value)} is an unsafe high-voltage target for this device. ` +
+    "Only continue for a battery explicitly rated for it.";
+  if (Array.isArray(capability)) {
+    container.className = `control-options ${options.className || "four-options"}`;
+    values.forEach((value) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "control-option";
+      button.dataset.control = options.control;
+      button.dataset.value = String(value);
+      button.dataset.post = `${pathPrefix}${value}`;
+      button.dataset.success = success(value);
+      if (unsafe && capabilityHas(unsafe, value)) {
+        button.dataset.confirm = unsafePrompt(value);
+      }
+      button.textContent = formatter(value);
+      container.appendChild(button);
+    });
+  } else {
+    container.className = "control-options choice-select";
+    const select = document.createElement("select");
+    select.className = "control-select";
+    select.dataset.control = options.control;
+    select.addEventListener("change", () => {
+      select.dataset.dirty = "true";
+    });
+    values.forEach((value) => {
+      const option = document.createElement("option");
+      option.value = String(value);
+      option.textContent = formatter(value);
+      select.appendChild(option);
+    });
+    const apply = document.createElement("button");
+    apply.type = "button";
+    apply.className = "control-apply";
+    apply.textContent = "Apply";
+    apply.addEventListener("click", async () => {
+      const value = select.value;
+      const confirmation = unsafe && capabilityHas(unsafe, value) ? unsafePrompt(value) : null;
+      const applied = await postTelemetry(
+        `${pathPrefix}${value}`, apply, success(value), confirmation
+      );
+      if (applied && select.value === value) delete select.dataset.dirty;
+    });
+    container.appendChild(select);
+    container.appendChild(apply);
+  }
+}
+function renderChargeChoices(capabilities) {
+  const charger = objectValue(capabilities.charger);
+  const vbus = objectValue(capabilities.vbus);
+  renderChoiceControl(
+    "charge-limit-options",
+    charger.current_ma,
+    formatCurrent,
+    "/api/telemetry/charge-current/",
+    (value) => `Charge limit set to ${formatCurrent(value)}`,
+    { control: "charge-limit", className: "charge-options" }
+  );
+  renderChoiceControl(
+    "charge-target-options",
+    charger.target_mv,
+    formatTarget,
+    "/api/telemetry/charge-target-voltage/",
+    (value) => `Charge target set to ${formatTarget(value)}`,
+    {
+      control: "charge-target-voltage",
+      className: "four-options",
+      unsafe: charger.unsafe_target_mv
+    }
+  );
+  renderChoiceControl(
+    "vbus-limit-options",
+    vbus.current_limit_ma,
+    formatCurrent,
+    "/api/telemetry/vbus-current-limit/",
+    (value) =>
+      String(value) === "unlimited"
+        ? "VBUS input limit disabled"
+        : `VBUS limit set to ${formatCurrent(value)}`,
+    { control: "vbus-limit", className: "three-options" }
+  );
+}
+function renderBackupTargets(capabilities) {
+  const backup = objectValue(capabilities.backup_charger);
+  const values = capabilityValues(backup.target_mv);
+  const select = element("backup-target");
+  if (!select) return;
+  select.textContent = "";
+  if (!values) return;
+  values.forEach((value) => {
+    const option = document.createElement("option");
+    option.value = String(value);
+    option.textContent = formatTarget(value);
+    select.appendChild(option);
+  });
+}
+function renderScratchSize(capabilities) {
+  const scratch = objectValue(capabilities.scratch_buffer);
+  const size = scratch.size_bytes;
+  if (typeof size !== "number" || size <= 0) return;
+  state.scratchBytes = size;
+  const input = element("scratch-hex");
+  setText("scratch-size-label", `${size} bytes retained`);
+  if (input) {
+    input.maxLength = size * 2;
+    input.pattern = `[0-9A-Fa-f]{0,${size * 2}}`;
+    input.placeholder = "A1B2C3".repeat(Math.ceil(size / 3)).slice(0, size * 2);
+  }
+}
+function renderRails(rails) {
+  const grid = element("rail-grid");
+  if (!grid) return;
+  grid.textContent = "";
+  Object.entries(objectValue(rails)).forEach(([name, raw]) => {
+    const rail = objectValue(raw);
+    const node = document.createElement("div");
+    node.className = "rail";
+    node.id = `rail-${name}`;
+    node.textContent = name.toUpperCase();
+    if (rail.enabled === true) node.classList.add("on");
+    grid.appendChild(node);
+  });
+  const card = element("rails-card");
+  if (card) card.hidden = grid.children.length === 0;
+}
+function applyCapabilities(capabilities) {
+  document.querySelectorAll("[data-requires]").forEach((node) => {
+    const names = node.dataset.requires.split(/\s+/).filter(Boolean);
+    node.hidden = !names.some((name) => hasCapability(name, capabilities));
+  });
+  document.querySelectorAll("[data-requires-measurement]").forEach((node) => {
+    node.hidden = !measurementList(capabilities).includes(node.dataset.requiresMeasurement);
+  });
+  document.querySelectorAll("[data-requires-adc-rate]").forEach((node) => {
+    const adc = objectValue(capabilities.adc);
+    node.hidden = !Array.isArray(adc.sample_rate_hz);
+  });
+  document.querySelectorAll("[data-requires-backup-current]").forEach((node) => {
+    const backup = objectValue(capabilities.backup_charger);
+    node.hidden = !backup.current_ua;
+  });
+  document.querySelectorAll("[data-requires-power-key-option]").forEach((node) => {
+    node.hidden = !Object.hasOwn(objectValue(capabilities.power_key), node.dataset.requiresPowerKeyOption);
+  });
+  document.querySelectorAll("[data-requires-rail]").forEach((node) => {
+    node.hidden = !Object.hasOwn(objectValue(capabilities.rails), node.dataset.requiresRail);
+  });
+  document.body.classList.remove("capabilities-pending");
+}
+
 function renderTelemetry(data) {
-const power = data.power_status || {};
-const outputs = data.output_status || {};
-const batteryPresent = power.battery_present === true;
-const charging = power.charging === true;
-const capacity = isError(data.battery_capacity_percent)
-? null
-: data.battery_capacity_percent;
-setBadge(
-"battery-status",
-power.battery_present,
-"Battery connected",
-"Battery absent",
-"Battery unknown"
-);
-setBadge(
-"charging-status",
-power.charging,
-"Charging",
-batteryPresent ? "Not charging" : "Charge unavailable",
-"Charge state unknown"
-);
-setBadge("vbus-status", power.vbus_good, "VBUS good", "VBUS unavailable", "VBUS unknown");
-const thermal = element("thermal-status");
-thermal.className = "badge";
-if (power.over_temperature === true) {
-thermal.textContent = "Over temperature";
-thermal.classList.add("bad");
-} else if (power.over_temperature === false) {
-thermal.textContent = "Temperature normal";
-thermal.classList.add("good");
-} else {
-thermal.textContent = "Thermal state unknown";
-}
-setText("battery-mode", batteryPresent ? (charging ? "Charging" : "On battery") : "Absent");
-setText("battery-capacity", capacity === null ? "—" : significant(capacity));
-setText("battery-voltage", measurement(data.battery_voltage_mv, "mV"));
-setText("battery-current", measurement(data.battery_current_ma, "mA"));
-setText("charge-current", measurement(data.battery_charge_current_ma, "mA"));
-setText("discharge-current", measurement(data.battery_discharge_current_ma, "mA"));
-setText("charge-limit", measurement(data.charge_current_limit_ma, "mA"));
-setText(
-"charge-target-voltage",
-isError(data.charge_target_voltage_mv) || typeof data.charge_target_voltage_mv !== "number"
-? "n/a"
-: `${(data.charge_target_voltage_mv / 1000).toFixed(2)} V`
-);
-setText(
-  "charging-enabled",
-  data.charging_enabled === true
-    ? "Enabled"
-    : data.charging_enabled === false
-      ? "Disabled"
-      : "Unknown"
-);
-setControlActive("charge-limit", data.charge_current_limit_ma);
-setControlActive("charge-target-voltage", data.charge_target_voltage_mv);
-setControlActive("charging", data.charging_enabled);
-const customChargeState = data.custom_charge_state || "idle";
-const customChargeTarget = data.custom_charge_target_mv;
-const customChargeStatus = element("charge-until-state");
-customChargeStatus.dataset.state = customChargeState;
-customChargeStatus.textContent = chargeUntilLabel(customChargeState, customChargeTarget);
-if (customChargeState !== "idle" && typeof customChargeTarget === "number") {
-element("charge-until-voltage").value = (customChargeTarget / 1000).toFixed(2);
-}
-setText(
-"charge-until-button",
-customChargeState === "charging" ? "Update target" : "Start charging"
-);
-const fill = element("battery-fill");
-const fillPercent = capacity === null ? 0 : Math.max(0, Math.min(100, capacity));
-fill.style.width = `${fillPercent}%`;
-fill.style.background =
-fillPercent < 15
-? "var(--red)"
-: fillPercent < 35
-? "var(--amber)"
-: "linear-gradient(90deg, var(--accent-strong), var(--accent))";
-setText("input-mode", power.vbus_good ? "USB" : power.acin_good ? "ACIN" : "Battery");
-setText(
-"vbus-reading",
-`${measurement(data.vbus_voltage_mv, "mV")} / ${measurement(data.vbus_current_ma, "mA")}`
-);
-setText(
-"acin-reading",
-`${measurement(data.acin_voltage_mv, "mV")} / ${measurement(data.acin_current_ma, "mA")}`
-);
-setText("system-voltage", measurement(data.system_voltage_mv, "mV"));
-setText(
-"vbus-current-limit",
-data.vbus_current_limit_ma === "unlimited"
-? "Unlimited"
-: measurement(data.vbus_current_limit_ma, "mA")
-);
-setControlActive("vbus-limit", data.vbus_current_limit_ma);
-setText("temperature", significant(data.temperature_c));
-setText("adc-rate", measurement(data.adc_sample_rate_hz, "Hz"));
-setText("timestamp", measurement(data.timestamp_seconds, "s"));
-setText("coulomb-net", significant(data.coulomb_mah));
-setText(
-"charged-total",
-measurement(counterMah(data.charge_coulomb_raw, data.adc_sample_rate_hz), "mAh")
-);
-setText(
-"discharged-total",
-measurement(counterMah(data.discharge_coulomb_raw, data.adc_sample_rate_hz), "mAh")
-);
-const coulombState = data.coulomb_counter_state || "unknown";
-setText(
-  "coulomb-state",
-  coulombState === "running"
-    ? "Running"
-    : coulombState === "suspended"
-      ? "Paused"
-      : coulombState === "disabled"
+  const power = data.power_status || {};
+  const batteryPresent = power.battery_present === true;
+  const charging = power.charging === true;
+  const capacity = isError(data.battery_capacity_percent)
+    ? null
+    : data.battery_capacity_percent;
+
+  const capabilities = objectValue(data.capabilities);
+  state.capabilities = capabilities;
+  applyCapabilities(capabilities);
+
+  const model = String(capabilities.model || data.model || "power").toUpperCase();
+  setText("model-label", model);
+  setText("pmic-model-title", model);
+  setText("capability-model", model);
+  setText("feature-lab-title", `${model} feature lab`);
+  setText(
+    "device-card-title",
+    capabilities.device_family === "fuel_gauge"
+      ? "Fuel gauge"
+      : capabilities.device_family === "charger_power_path"
+        ? "Charger"
+        : "PMIC"
+  );
+  document.title = `APowers · ${model} Power Monitor`;
+
+  const controlsSignature = JSON.stringify([
+    capabilities.charger,
+    capabilities.vbus,
+    capabilities.backup_charger,
+    capabilities.scratch_buffer
+  ]);
+  if (state.controlSignature !== controlsSignature) {
+    state.controlSignature = controlsSignature;
+    renderChargeChoices(capabilities);
+    renderBackupTargets(capabilities);
+    renderScratchSize(capabilities);
+  }
+
+  setBadge(
+    "battery-status",
+    power.battery_present,
+    "Battery connected",
+    "Battery absent",
+    "Battery unknown"
+  );
+  setBadge(
+    "charging-status",
+    power.charging,
+    "Charging",
+    batteryPresent ? "Not charging" : "Charge unavailable",
+    "Charge state unknown"
+  );
+  setBadge("vbus-status", power.vbus_good, "VBUS good", "VBUS unavailable", "VBUS unknown");
+  const thermal = element("thermal-status");
+  if (thermal) {
+    thermal.className = "badge";
+    if (power.over_temperature === true) {
+      thermal.textContent = "Over temperature";
+      thermal.classList.add("bad");
+    } else if (power.over_temperature === false) {
+      thermal.textContent = "Temperature normal";
+      thermal.classList.add("good");
+    } else {
+      thermal.textContent = "Thermal state unknown";
+    }
+  }
+  setText(
+    "battery-mode",
+    power.battery_present === false
+      ? "Absent"
+      : charging
+        ? "Charging"
+        : batteryPresent
+          ? "On battery"
+          : "Unknown"
+  );
+  setText(
+    "battery-capacity",
+    typeof capacity === "number" ? significant(capacity) : "—"
+  );
+  setText("battery-voltage", measurement(data.battery_voltage_mv, "mV"));
+  setText("battery-current", measurement(data.battery_current_ma, "mA"));
+  setText("charge-current", measurement(data.battery_charge_current_ma, "mA"));
+  setText("discharge-current", measurement(data.battery_discharge_current_ma, "mA"));
+  setText("charge-limit", measurement(data.charge_current_limit_ma, "mA"));
+  setText(
+    "charge-target-voltage",
+    isError(data.charge_target_voltage_mv) || typeof data.charge_target_voltage_mv !== "number"
+      ? "n/a"
+      : formatTarget(data.charge_target_voltage_mv)
+  );
+  setText("charging-enabled", booleanLabel(data.charging_enabled));
+  setControlActive("charge-limit", data.charge_current_limit_ma);
+  setControlActive("charge-target-voltage", data.charge_target_voltage_mv);
+  setControlActive("charging", data.charging_enabled);
+  setControlActive("vbus-limit", data.vbus_current_limit_ma);
+  setChoiceValue("charge-limit-options", data.charge_current_limit_ma);
+  setChoiceValue("charge-target-options", data.charge_target_voltage_mv);
+  setChoiceValue("vbus-limit-options", data.vbus_current_limit_ma);
+  const customChargeState = data.custom_charge_state || "idle";
+  const customChargeTarget = data.custom_charge_target_mv;
+  const customChargeStatus = element("charge-until-state");
+  if (customChargeStatus) {
+    customChargeStatus.dataset.state = customChargeState;
+    customChargeStatus.textContent = chargeUntilLabel(customChargeState, customChargeTarget);
+  }
+  if (customChargeState !== "idle" && typeof customChargeTarget === "number") {
+    const input = element("charge-until-voltage");
+    if (input) input.value = (customChargeTarget / 1000).toFixed(2);
+  }
+  setText(
+    "charge-until-button",
+    customChargeState === "charging" ? "Update target" : "Start charging"
+  );
+  const fill = element("battery-fill");
+  if (fill) {
+    const fillPercent = capacity === null ? 0 : Math.max(0, Math.min(100, capacity));
+    fill.style.width = `${fillPercent}%`;
+    fill.style.background =
+      fillPercent < 15
+        ? "var(--red)"
+        : fillPercent < 35
+          ? "var(--amber)"
+          : "linear-gradient(90deg, var(--accent-strong), var(--accent))";
+  }
+  setText(
+    "input-mode",
+    power.vbus_good
+      ? "USB"
+      : power.acin_good
+        ? "ACIN"
+        : power.vbus_present === false
+          ? "Battery"
+          : "Unknown"
+  );
+  setText(
+    "vbus-reading",
+    `${measurement(data.vbus_voltage_mv, "mV")} / ${measurement(data.vbus_current_ma, "mA")}`
+  );
+  setText(
+    "acin-reading",
+    `${measurement(data.acin_voltage_mv, "mV")} / ${measurement(data.acin_current_ma, "mA")}`
+  );
+  setText("system-voltage", measurement(data.system_voltage_mv, "mV"));
+  setText(
+    "vbus-current-limit",
+    data.vbus_current_limit_ma === "unlimited"
+      ? "Unlimited"
+      : measurement(data.vbus_current_limit_ma, "mA")
+  );
+  setText("temperature", significant(data.temperature_c));
+  setText("adc-rate", measurement(data.adc_sample_rate_hz, "Hz"));
+  setText("timestamp", measurement(data.timestamp_seconds, "s"));
+  setText("coulomb-net", significant(data.coulomb_mah));
+  setText(
+    "charged-total",
+    measurement(counterMah(data.charge_coulomb_raw, data.adc_sample_rate_hz), "mAh")
+  );
+  setText(
+    "discharged-total",
+    measurement(counterMah(data.discharge_coulomb_raw, data.adc_sample_rate_hz), "mAh")
+  );
+  const coulombState = data.coulomb_counter_state || "unknown";
+  setText(
+    "coulomb-state",
+    coulombState === "running"
+      ? "Running"
+      : coulombState === "suspended"
+        ? "Paused"
+        : coulombState === "disabled"
+          ? "Disabled"
+          : "Unknown"
+  );
+  setControlActive("coulomb-state", coulombState);
+  renderRails(data.rails);
+
+  const features = featureList(capabilities);
+  setText("feature-count", `${features.length} supported features`);
+  renderFeatureTags(features);
+  setText("protected-rails-state", listLabel(data.protected_rails));
+
+  const powerKey = objectValue(data.power_key_policy);
+  setText(
+    "power-key-summary",
+    powerKey.power_on_press_ms
+      ? `${significant(powerKey.power_on_press_ms)} / ${significant(powerKey.power_off_press_ms)} ms`
+      : "Unavailable"
+  );
+  setFormValue("power-key-on", powerKey.power_on_press_ms);
+  setFormValue("power-key-off", powerKey.power_off_press_ms);
+  setFormValue("power-key-irq", powerKey.long_press_irq_ms);
+  setFormValue("power-key-long-off", powerKey.long_press_power_off_enabled);
+  const chargingLed = objectValue(data.charging_led);
+  setText("charging-led-state", chargingLed.mode ? humanize(chargingLed.mode) : "Unavailable");
+
+  const powerConfig = objectValue(data.power_config);
+  setText("power-down-state", measurement(powerConfig.power_down_voltage_mv, "mV"));
+  setText("thermal-shutdown-state", booleanLabel(powerConfig.over_temperature_shutdown_enabled));
+  setFormValue("power-down-voltage", powerConfig.power_down_voltage_mv);
+  setFormValue("battery-detection", powerConfig.battery_detection_enabled);
+  setFormValue("over-temperature-shutdown", powerConfig.over_temperature_shutdown_enabled);
+
+  const rails = objectValue(data.rails);
+  const dcdc1 = objectValue(rails.dcdc1);
+  const dcdc2 = objectValue(rails.dcdc2);
+  const dcdc3 = objectValue(rails.dcdc3);
+  const ramp = objectValue(dcdc2.voltage_ramp);
+  const converterModes = [dcdc1.work_mode, dcdc2.work_mode, dcdc3.work_mode].filter(Boolean);
+  setText(
+    "converter-summary",
+    converterModes.length > 0 ? converterModes.map(humanize).join(" / ") : "Unavailable"
+  );
+  setFormValue("dcdc1-mode", dcdc1.work_mode);
+  setFormValue("dcdc2-mode", dcdc2.work_mode);
+  setFormValue("dcdc3-mode", dcdc3.work_mode);
+  setFormValue("dcdc2-ramp-enabled", ramp.enabled);
+  setFormValue("dcdc2-ramp-rate", ramp.microvolts_per_microsecond);
+  setText("feature-adc-rate", measurement(data.adc_sample_rate_hz, "Hz"));
+  setText("ts-voltage", scaledMeasurement(data.ts_microvolts, 1000, "mV"));
+  const adcCapabilities = objectValue(capabilities.adc);
+  setText("adc-channel-count", `${listValue(adcCapabilities.channels).length} available`);
+
+  const timer = objectValue(data.timer);
+  const timerText =
+    timer.enabled === true
+      ? `${significant(timer.timeout_minutes)} min${timer.expired ? " · expired" : ""}`
+      : timer.enabled === false
         ? "Disabled"
-        : "Unknown"
-);
-setControlActive("coulomb-state", coulombState);
-["dcdc1", "dcdc2", "dcdc3", "ldo2", "ldo3", "ldoio", "exten"].forEach((rail) =>
-setRail(rail, outputs[rail])
-);
+        : "Unavailable";
+  setText("timer-state", hasCapability("timer") ? timerText : "Interrupts");
+  if (typeof timer.timeout_minutes === "number") setFormValue("timer-minutes", timer.timeout_minutes);
+  setText("interrupt-mask-state", listLabel(data.interrupt_mask));
+  setText("interrupt-status-state", listLabel(data.interrupt_status));
 
-const capabilities = objectValue(data.capabilities);
-const features = listValue(capabilities.features);
-setText("feature-count", `${features.length} supported features`);
-setText("capability-model", String(capabilities.model || "AXP192").toUpperCase());
-renderFeatureTags(features);
-setText("protected-rails-state", listLabel(data.protected_rails));
+  const backup = objectValue(data.backup_charger);
+  setText(
+    "backup-charger-state",
+    backup.enabled === true
+      ? `${significant(backup.target_mv)} mV / ${significant(backup.current_ua)} µA`
+      : backup.enabled === false
+        ? "Disabled"
+        : "Unavailable"
+  );
+  setFormValue("backup-enabled", backup.enabled);
+  setFormValue("backup-target", backup.target_mv);
+  setFormValue("backup-current", backup.current_ua);
 
-const powerKey = objectValue(data.power_key_policy);
-setText(
-"power-key-summary",
-powerKey.power_on_press_ms
-? `${significant(powerKey.power_on_press_ms)} / ${significant(powerKey.power_off_press_ms)} ms`
-: "Unavailable"
-);
-setFormValue("power-key-on", powerKey.power_on_press_ms);
-setFormValue("power-key-off", powerKey.power_off_press_ms);
-setFormValue("power-key-irq", powerKey.long_press_irq_ms);
-setFormValue("power-key-long-off", powerKey.long_press_power_off_enabled);
-const chargingLed = objectValue(data.charging_led);
-setText("charging-led-state", chargingLed.mode ? humanize(chargingLed.mode) : "Unavailable");
+  const gpios = objectValue(data.gpio_status);
+  const pwm = objectValue(data.pwm_status);
+  setText("gpio1-state", describeGpio(gpios.gpio1));
+  setText("gpio2-state", describeGpio(gpios.gpio2));
+  setText("pwm1-state", describePwm(pwm.gpio1));
+  setText("pwm2-state", describePwm(pwm.gpio2));
+  setText(
+    "shared-gpio-state",
+    ["gpio0", "gpio3", "gpio4", "gpio5"]
+      .map((pin) => `${pin.toUpperCase()} ${describeGpio(gpios[pin])}`)
+      .join(" · ")
+  );
+  const gpioAdc = ["gpio0", "gpio1", "gpio2", "gpio3"]
+    .map((pin) => objectValue(gpios[pin]).adc)
+    .find((adcValue) => adcValue && typeof adcValue.microvolts === "number");
+  setText(
+    "gpio-adc-state",
+    gpioAdc ? measurement(gpioAdc.microvolts / 1000, "mV") : "No ADC pin active"
+  );
+  setText(
+    "scratch-state",
+    isError(data.scratch_buffer_hex) ? "Unavailable" : data.scratch_buffer_hex || "Empty"
+  );
 
-const powerConfig = objectValue(data.power_config);
-setText("power-down-state", measurement(powerConfig.power_down_voltage_mv, "mV"));
-setText("thermal-shutdown-state", booleanLabel(powerConfig.over_temperature_shutdown_enabled));
-setFormValue("power-down-voltage", powerConfig.power_down_voltage_mv);
-setFormValue("battery-detection", powerConfig.battery_detection_enabled);
-setFormValue("over-temperature-shutdown", powerConfig.over_temperature_shutdown_enabled);
-
-const rails = objectValue(data.rails);
-const dcdc1 = objectValue(rails.dcdc1);
-const dcdc2 = objectValue(rails.dcdc2);
-const dcdc3 = objectValue(rails.dcdc3);
-const ramp = objectValue(dcdc2.voltage_ramp);
-const converterModes = [dcdc1.work_mode, dcdc2.work_mode, dcdc3.work_mode].filter(Boolean);
-setText(
-"converter-summary",
-converterModes.length === 3 ? converterModes.map(humanize).join(" / ") : "Unavailable"
-);
-setFormValue("dcdc1-mode", dcdc1.work_mode);
-setFormValue("dcdc2-mode", dcdc2.work_mode);
-setFormValue("dcdc3-mode", dcdc3.work_mode);
-setFormValue("dcdc2-ramp-enabled", ramp.enabled);
-setFormValue("dcdc2-ramp-rate", ramp.microvolts_per_microsecond);
-setText("feature-adc-rate", measurement(data.adc_sample_rate_hz, "Hz"));
-setText("ts-voltage", scaledMeasurement(data.ts_microvolts, 1000, "mV"));
-const adcCapabilities = objectValue(capabilities.adc);
-setText("adc-channel-count", `${listValue(adcCapabilities.channels).length} available`);
-
-const timer = objectValue(data.timer);
-setText(
-"timer-state",
-timer.enabled === true
-? `${significant(timer.timeout_minutes)} min${timer.expired ? " · expired" : ""}`
-: timer.enabled === false
-? "Disabled"
-: "Unavailable"
-);
-if (typeof timer.timeout_minutes === "number") setFormValue("timer-minutes", timer.timeout_minutes);
-setText("interrupt-mask-state", listLabel(data.interrupt_mask));
-setText("interrupt-status-state", listLabel(data.interrupt_status));
-
-const backup = objectValue(data.backup_charger);
-setText(
-"backup-charger-state",
-backup.enabled === true
-? `${significant(backup.target_mv)} mV / ${significant(backup.current_ua)} µA`
-: backup.enabled === false
-? "Disabled"
-: "Unavailable"
-);
-setFormValue("backup-enabled", backup.enabled);
-setFormValue("backup-target", backup.target_mv);
-setFormValue("backup-current", backup.current_ua);
-
-const gpios = objectValue(data.gpio_status);
-const pwm = objectValue(data.pwm_status);
-setText("gpio1-state", describeGpio(gpios.gpio1));
-setText("gpio2-state", describeGpio(gpios.gpio2));
-setText("pwm1-state", describePwm(pwm.gpio1));
-setText("pwm2-state", describePwm(pwm.gpio2));
-setText(
-"shared-gpio-state",
-["gpio0", "gpio3", "gpio4", "gpio5"]
-.map((pin) => `${pin.toUpperCase()} ${describeGpio(gpios[pin])}`)
-.join(" · ")
-);
-const gpioAdc = ["gpio0", "gpio1", "gpio2", "gpio3"]
-.map((pin) => objectValue(gpios[pin]).adc)
-.find((adcValue) => adcValue && typeof adcValue.microvolts === "number");
-setText(
-"gpio-adc-state",
-gpioAdc ? measurement(gpioAdc.microvolts / 1000, "mV") : "No ADC pin active"
-);
-setText("scratch-state", isError(data.scratch_buffer_hex) ? "Unavailable" : data.scratch_buffer_hex || "Empty");
-
-setText("raw-json", JSON.stringify(data, null, 2));
-setText("connection-label", `Updated ${new Date().toLocaleTimeString()}`);
-element("connection").className = "connection online";
-element("error-banner").className = "error-banner";
+  setText("raw-json", JSON.stringify(data, null, 2));
+  setText("connection-label", `Updated ${new Date().toLocaleTimeString()}`);
+  element("connection").className = "connection online";
+  element("error-banner").className = "error-banner";
 }
 function showRequestError(message) {
-const banner = element("error-banner");
-banner.textContent = message;
-banner.className = "error-banner visible";
-setText("connection-label", "Telemetry unavailable");
-element("connection").className = "connection offline";
+  const banner = element("error-banner");
+  banner.textContent = message;
+  banner.className = "error-banner visible";
+  setText("connection-label", "Telemetry unavailable");
+  element("connection").className = "connection offline";
 }
 function showControlError(message) {
-const banner = element("error-banner");
-banner.textContent = message;
-banner.className = "error-banner visible";
+  const banner = element("error-banner");
+  banner.textContent = message;
+  banner.className = "error-banner visible";
 }
-element("charge-until-form").addEventListener("submit", async (event) => {
-event.preventDefault();
-const input = element("charge-until-voltage");
-const volts = Number(input.value);
-if (!Number.isFinite(volts) || volts < 2 || volts > 4.1) {
-showControlError("Enter a charge-until voltage between 2.00 V and 4.10 V.");
-input.focus();
-return;
+
+async function postTelemetry(path, source, successMessage, confirmation) {
+  const prompt = confirmation || source.dataset.confirm;
+  if (prompt && !window.confirm(prompt)) return;
+  source.disabled = true;
+  try {
+    const response = await fetch(path, { method: "POST" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    renderTelemetry(await response.json());
+    setText("connection-label", successMessage || "Setting applied");
+    return true;
+  } catch (error) {
+    showControlError(`Could not apply setting: ${error.message}`);
+  } finally {
+    source.disabled = false;
+  }
 }
-const targetMv = Math.round(volts * 1000);
-const button = element("charge-until-button");
-button.disabled = true;
-try {
-const response = await fetch(`/api/axp192/charge-until/${targetMv}`, { method: "POST" });
-if (!response.ok) throw new Error(`HTTP ${response.status}`);
-renderTelemetry(await response.json());
-setText("connection-label", `Charging until ${(targetMv / 1000).toFixed(2)} V`);
-} catch (error) {
-showRequestError(`Could not start charge-until control: ${error.message}`);
-} finally {
-button.disabled = false;
+function postFeature(path, source, successMessage) {
+  return postTelemetry(`/api/telemetry/features/${path}`, source, successMessage);
 }
+
+document.addEventListener("click", (event) => {
+  const target = event.target.closest("[data-post], [data-feature-path]");
+  if (!target || target.disabled) return;
+  if (target.dataset.post) {
+    postTelemetry(
+      target.dataset.post,
+      target,
+      target.dataset.success || "Setting applied"
+    );
+  } else {
+    postFeature(
+      target.dataset.featurePath,
+      target,
+      target.dataset.success || target.textContent.trim()
+    );
+  }
 });
 
-async function postFeature(path, source, successMessage) {
-const confirmation = source.dataset.confirm;
-if (confirmation && !window.confirm(confirmation)) return;
-source.disabled = true;
-try {
-const response = await fetch(`/api/axp192/features/${path}`, { method: "POST" });
-if (!response.ok) throw new Error(`HTTP ${response.status}`);
-renderTelemetry(await response.json());
-setText("connection-label", successMessage || "Feature setting applied");
-} catch (error) {
-showControlError(`Could not apply feature setting: ${error.message}`);
-} finally {
-source.disabled = false;
-}
-}
-document.querySelectorAll("[data-feature-path]").forEach((button) => {
-button.addEventListener("click", () =>
-postFeature(
-button.dataset.featurePath,
-button,
-button.dataset.success || button.textContent.trim()
-)
-);
+element("charge-until-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const input = element("charge-until-voltage");
+  const volts = Number(input.value);
+  if (!Number.isFinite(volts) || volts < 2 || volts > 4.1) {
+    showControlError("Enter a charge-until voltage between 2.00 V and 4.10 V.");
+    input.focus();
+    return;
+  }
+  const targetMv = Math.round(volts * 1000);
+  const button = element("charge-until-button");
+  button.disabled = true;
+  try {
+    const response = await fetch(`/api/telemetry/charge-until/${targetMv}`, { method: "POST" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    renderTelemetry(await response.json());
+    setText("connection-label", `Charging until ${(targetMv / 1000).toFixed(2)} V`);
+  } catch (error) {
+    showRequestError(`Could not start charge-until control: ${error.message}`);
+  } finally {
+    button.disabled = false;
+  }
 });
+
 function bindFeatureForm(id, pathBuilder, successMessage, confirmationBuilder) {
-element(id).addEventListener("submit", (event) => {
-event.preventDefault();
-const button = event.currentTarget.querySelector('button[type="submit"]');
-const confirmation = confirmationBuilder ? confirmationBuilder() : null;
-if (confirmation) button.dataset.confirm = confirmation;
-else delete button.dataset.confirm;
-postFeature(pathBuilder(), button, successMessage);
-});
+  element(id).addEventListener("submit", (event) => {
+    event.preventDefault();
+    const button = event.currentTarget.querySelector('button[type="submit"]');
+    const confirmation = confirmationBuilder ? confirmationBuilder() : null;
+    if (confirmation) button.dataset.confirm = confirmation;
+    else delete button.dataset.confirm;
+    postFeature(pathBuilder(), button, successMessage);
+  });
 }
 bindFeatureForm(
-"power-key-form",
-() => `power-key/${element("power-key-on").value}/${element("power-key-off").value}/${element("power-key-irq").value}/${element("power-key-long-off").value}`,
-"Power-key policy applied"
+  "power-key-form",
+  () => {
+    const parts = [
+      "power-key",
+      element("power-key-on").value,
+      element("power-key-off").value,
+      element("power-key-irq").value
+    ];
+    if (Object.hasOwn(objectValue(state.capabilities.power_key), "long_press_power_off_enabled")) {
+      parts.push(element("power-key-long-off").value);
+    }
+    return parts.join("/");
+  },
+  "Power-key policy applied"
 );
 bindFeatureForm(
-"power-policy-form",
-() => `power-policy/${element("power-down-voltage").value}/${element("battery-detection").value}/${element("over-temperature-shutdown").value}`,
-"Power policy applied",
-() => "Apply this hardware safety policy? Verify the threshold and shutdown settings for the connected battery."
+  "power-policy-form",
+  () =>
+    `power-policy/${element("power-down-voltage").value}/${element("battery-detection").value}/${element("over-temperature-shutdown").value}`,
+  "Power policy applied",
+  () =>
+    "Apply this hardware safety policy? Verify the threshold and shutdown settings for the connected battery."
 );
 bindFeatureForm(
-"converter-form",
-() => `converter/${element("dcdc1-mode").value}/${element("dcdc2-mode").value}/${element("dcdc3-mode").value}/${element("dcdc2-ramp-enabled").value}/${element("dcdc2-ramp-rate").value}`,
-"Converter policy applied"
+  "converter-form",
+  () => {
+    const parts = ["converter"];
+    if (Object.hasOwn(objectValue(state.capabilities.rails), "dcdc1")) {
+      parts.push(element("dcdc1-mode").value);
+    }
+    parts.push(element("dcdc2-mode").value, element("dcdc3-mode").value);
+    if (hasCapability("dcdc_voltage_ramp")) {
+      parts.push(element("dcdc2-ramp-enabled").value, element("dcdc2-ramp-rate").value);
+    }
+    return parts.join("/");
+  },
+  "Converter policy applied"
 );
+bindFeatureForm("timer-form", () => `timer/${element("timer-minutes").value}`, "PMIC timer started");
 bindFeatureForm(
-"timer-form",
-() => `timer/${element("timer-minutes").value}`,
-"PMIC timer started"
-);
-bindFeatureForm(
-"backup-charger-form",
-() => `backup-charger/${element("backup-enabled").value}/${element("backup-target").value}/${element("backup-current").value}`,
-"Backup-cell charger updated",
-() => element("backup-enabled").value === "true"
-? "Enable the backup-cell charger? Confirm that the fitted cell is rechargeable and rated for these settings."
-: null
+  "backup-charger-form",
+  () => {
+    const parts = [
+      "backup-charger",
+      element("backup-enabled").value,
+      element("backup-target").value
+    ];
+    const backup = objectValue(state.capabilities.backup_charger);
+    if (backup.current_ua) parts.push(element("backup-current").value);
+    return parts.join("/");
+  },
+  "Backup-cell charger updated",
+  () =>
+    element("backup-enabled").value === "true"
+      ? "Enable the backup-cell charger? Confirm that the fitted cell is rechargeable and rated for these settings."
+      : null
 );
 const gpioSettings = {
-input: [["none", "No pull"], ["down", "Pull down"]],
-"open-drain": [["high_impedance", "High impedance"], ["low", "Drive low"]],
-adc: [["low", "0–2.0475 V"], ["high", "0.7–2.7475 V"]]
+  input: [
+    ["none", "No pull"],
+    ["down", "Pull down"]
+  ],
+  "open-drain": [
+    ["high_impedance", "High impedance"],
+    ["low", "Drive low"]
+  ],
+  adc: [
+    ["low", "0–2.0475 V"],
+    ["high", "0.7–2.7475 V"]
+  ]
 };
 function updateGpioSettings() {
-const setting = element("gpio-setting");
-setting.textContent = "";
-gpioSettings[element("gpio-mode").value].forEach(([value, label]) => {
-const option = document.createElement("option");
-option.value = value;
-option.textContent = label;
-setting.appendChild(option);
-});
+  const setting = element("gpio-setting");
+  setting.textContent = "";
+  gpioSettings[element("gpio-mode").value].forEach(([value, label]) => {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    setting.appendChild(option);
+  });
 }
 element("gpio-mode").addEventListener("change", updateGpioSettings);
 updateGpioSettings();
 bindFeatureForm(
-"gpio-form",
-() => `gpio/${element("gpio-pin").value}/${element("gpio-mode").value}/${element("gpio-setting").value}`,
-"GPIO configuration applied"
+  "gpio-form",
+  () =>
+    `gpio/${element("gpio-pin").value}/${element("gpio-mode").value}/${element("gpio-setting").value}`,
+  "GPIO configuration applied"
 );
 function updatePwmLimit() {
-const period = Number(element("pwm-period").value);
-element("pwm-active").max = String(Number.isFinite(period) ? period : 255);
+  const period = Number(element("pwm-period").value);
+  element("pwm-active").max = String(Number.isFinite(period) ? period : 255);
 }
 element("pwm-period").addEventListener("input", updatePwmLimit);
 updatePwmLimit();
 bindFeatureForm(
-"pwm-form",
-() => `pwm/${element("pwm-pin").value}/${element("pwm-divider").value}/${element("pwm-period").value}/${element("pwm-active").value}`,
-"PWM output configured"
+  "pwm-form",
+  () =>
+    `pwm/${element("pwm-pin").value}/${element("pwm-divider").value}/${element("pwm-period").value}/${element("pwm-active").value}`,
+  "PWM output configured"
 );
 element("scratch-form").addEventListener("submit", (event) => {
-event.preventDefault();
-const input = element("scratch-hex");
-const hex = input.value.trim().toUpperCase();
-if (!/^(?:[0-9A-F]{2}){1,6}$/.test(hex)) {
-showControlError("Enter one to six complete bytes as hexadecimal (2–12 characters). ");
-input.focus();
-return;
-}
-input.value = hex;
-postFeature(`scratch/${hex}`, event.currentTarget.querySelector("button"), "Scratch buffer written");
+  event.preventDefault();
+  const input = element("scratch-hex");
+  const hex = input.value.trim().toUpperCase();
+  const maxBytes = state.scratchBytes || 6;
+  const valid = new RegExp(`^(?:[0-9A-F]{2}){0,${maxBytes}}$`).test(hex) && hex.length > 0;
+  if (!valid) {
+    showControlError(
+      `Enter one to ${maxBytes} complete bytes as hexadecimal (2–${maxBytes * 2} characters).`
+    );
+    input.focus();
+    return;
+  }
+  input.value = hex;
+  postFeature(`scratch/${hex}`, event.currentTarget.querySelector("button"), "Scratch buffer written");
 });
 document.body.addEventListener("htmx:afterRequest", (event) => {
-const source = event.detail.elt;
-const isPoll = source.id === "telemetry-poller";
-const isControl = source.classList.contains("control-option");
-const isCoulombReset = source.id === "coulomb-reset";
-if (!isPoll && !isControl && !isCoulombReset) return;
-if (!event.detail.successful) {
-const retryMessage = isPoll
-? "Retrying…"
-: isControl
-? "Setting unchanged."
-: "Counters unchanged.";
-showRequestError(`Request failed with HTTP ${event.detail.xhr.status}. ${retryMessage}`);
-return;
-}
-try {
-renderTelemetry(JSON.parse(event.detail.xhr.responseText));
-if (isControl) {
-const message = source.dataset.control === "charge-limit"
-? `Charge limit set to ${source.dataset.value} mA`
-: source.dataset.success;
-setText("connection-label", message);
-}
-if (isCoulombReset) setText("connection-label", "Charge counter reset");
-} catch (error) {
-showRequestError(`Could not parse telemetry: ${error.message}`);
-}
+  const source = event.detail.elt;
+  if (source.id !== "telemetry-poller") return;
+  if (!event.detail.successful) {
+    showRequestError(`Request failed with HTTP ${event.detail.xhr.status}. Retrying…`);
+    return;
+  }
+  try {
+    renderTelemetry(JSON.parse(event.detail.xhr.responseText));
+  } catch (error) {
+    showRequestError(`Could not parse telemetry: ${error.message}`);
+  }
 });
 </script>
+
 </body>
 </html>

@@ -29,11 +29,16 @@ appear bricked until power is removed.
 The prioritized implementation and validation work is tracked in
 [`TODO.md`](TODO.md).
 
-The complete AtomVM T-Beam telemetry and control UI lives in
+The AtomVM telemetry and control UI lives in
 [`dashboard_example`](dashboard_example). It includes an Elixir entrypoint,
 Wi-Fi setup, JSON API, and an HTMX dashboard served directly from the board.
-Its capability-driven feature lab exercises the AXP192 policies, timer,
-interrupts, backup charger, converter modes, GPIO/PWM, and scratch storage.
+The device model, board profile, I2C pins, address, sampling interval, and HTTP
+port are compile-time configuration; the default remains an AXP192 on a T-Beam,
+and the AXP202, AXP2101, BQ25896, BQ27220, and SY6970 are selectable. The page
+renders or hides controls from `apowers:capabilities/1`, so unsupported cards
+disappear instead of failing at submit time. Its feature lab exercises the
+AXP19x policies, timer, interrupts, backup charger, converter modes, GPIO/PWM,
+and scratch storage where those capabilities exist.
 
 ## Supported devices
 

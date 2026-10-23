@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add an explicit-only IP5306_I2C backend at `0x75`, with unverified identity,
+  read-only startup, charging/full/load status, charger enable, and boost
+  keep-on policy. Leave undocumented percentage, ADC, sleep, and shutdown
+  unsupported; support `ip5306` in both model-selective build systems.
+
 - Make the AtomVM dashboard example configurable for the AXP202, AXP2101,
   BQ25896, BQ27220, and SY6970 as well as the default AXP192 T-Beam. Select the
   model, board profile, I2C pins, address, sampling interval, and HTTP port at

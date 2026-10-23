@@ -2,23 +2,24 @@
 
 APowers is a pure Erlang driver for power-management and charger ICs, designed
 for AtomVM and testable on ordinary Erlang/OTP. It provides one process-owned,
-capability-driven API across the AXP192, AXP202, AXP2101, BQ25896, BQ27220, and
-SY6970. Boards with an ADC battery-voltage input and an optional charging-status
+capability-driven API across the AXP192, AXP202, AXP2101, BQ25896, BQ27220,
+IP5306_I2C, and SY6970. Boards with an ADC battery-voltage input and an optional charging-status
 GPIO use the same API through the read-only `analog` backend, including the ESL
 C3Card.
 
 One `apowers` process owns one device and serializes every register operation.
-Starting a PMIC backend probes and identifies the chip without changing rails,
-charging, ADC configuration, or power policy. Explicit BQ27220 attachment can
-use an unverified identity as described below. The analog backend validates
+Starting a PMIC backend probes the chip without changing rails, charging,
+ADC configuration, or power policy. Explicit BQ27220 attachment can use an
+unverified identity; IP5306 always requires explicit selection with unverified
+identity, as described below. The analog backend validates
 its readers without sampling or configuring hardware.
 
 ## Project status
 
 APowers is pre-1.0. Its register encodings and control paths have automated
-tests for all six chip backends, along with analog telemetry tests.
+tests for all seven chip backends, along with analog telemetry tests.
 The AXP192 has also been exercised on a
-LilyGO/TTGO T-Beam; the AXP202, AXP2101, BQ25896, BQ27220, and SY6970 backends
+LilyGO/TTGO T-Beam; the AXP202, AXP2101, BQ25896, BQ27220, IP5306, and SY6970 backends
 still need comparable hardware-in-the-loop coverage.
 
 Before shipping a board product, verify its rail map, charging limits, analog
@@ -49,6 +50,7 @@ and scratch storage where those capabilities exist.
 | AXP2101 | `0x34` | Hardware battery percentage, 14 rails, sleep mode |
 | BQ25896 | `0x6B` | 3 A charger, power path, ADC, OTG boost, ship mode |
 | BQ27220 | `0x55` | CEDV fuel gauge: SoC, signed current, capacity |
+| IP5306_I2C | `0x75` | Explicit-only attachment, charge/load status, boost keep-on policy |
 | SY6970 | `0x6A` | Charger, power path, HVDCP, AICL, ADC, OTG boost |
 | `analog` | — | ADC battery voltage, optional charging flag, C3Card example |
 
@@ -706,6 +708,47 @@ the cell is charging.
 Do not merge the BQ25896 charging-current ADC into the gauge result. That ADC
 measures charge current only and can retain a stale value after charging stops.
 
+## IP5306 charger and boost controller
+
+This backend requires the customized **IP5306_I2C** variant; the standard IP5306
+does not support I2C. Select `model => ip5306` explicitly. The 7-bit address is
+`0x75` (the register document's `0xEA`/`0xEB` are the write/read address bytes).
+No chip-ID register is documented, so IP5306 is excluded from automatic
+discovery, including discovery with an explicit address.
+
+```erlang
+{ok, Power} = apowers:start_link(#{i2c => I2C, model => ip5306}),
+{ok, #{identity := unverified}} = apowers:probe(Power),
+{ok, Status} = apowers:status(Power),
+ok = apowers:configure_power(Power, #{boost_keep_on_enabled => true}).
+```
+
+Startup only reads `SYS_CTL0` (`0x00`). A successful read verifies communication,
+not chip identity; the caller is responsible for selecting the correct device.
+Startup never enables boost, charging, or keep-on mode. Reads use individual
+register transactions, and all writes preserve reserved and unrelated bits.
+
+`status/1` reports `charger => charging | full | not_charging`, `full_charge`,
+and `output_load => light | heavy`, from `0x70[3]`, `0x71[3]`, and `0x72[2]`.
+The full flag has an unspecified reset value; `charger => full` requires both
+the charge indication and full flag. These flags do not establish battery
+presence, VBUS presence, or net battery current; current direction stays
+`unknown`. Raw status bytes are retained in `raw`.
+
+`charger/1` and `configure_charger/2` expose only the boolean `enabled` flag.
+Enabling charging leaves existing current and voltage settings untouched;
+verify those settings and the board's battery compatibility before enabling.
+`power_config/1` and `configure_power/2` expose only the boolean
+`boost_keep_on_enabled` policy. Clearing keep-on permits automatic power
+management; it is **not** an immediate shutdown command and may allow a
+lightly loaded board to power off. Validate recovery on the exact board.
+
+No voltage/current ADC is available, and the undocumented `0x78` LED-level
+register is not exposed as battery percentage. `measurements/1` and `rails/1`
+return empty maps. Charge current/voltage settings, OTG, interrupts, sleep,
+and shutdown are deliberately unsupported. The dashboard example does not
+currently offer IP5306 selection.
+
 ## SY6970 charger and power path
 
 The SY6970 backend identifies device configuration `001` in `REG14` at I2C
@@ -842,7 +885,7 @@ APOWERS_MODELS=axp192 mix deps.compile apowers --force
 ```
 
 The accepted values are `axp192`, `axp202`, `axp2101`, `bq25896`, `bq27220`,
-`sy6970`, and `analog`; comma-separated combinations are supported. Board-specific C3Card
+`ip5306`, `sy6970`, and `analog`; comma-separated combinations are supported. Board-specific C3Card
 setup stays in `examples/`. AXP192 and AXP202 builds
 also include their shared AXP19x register implementation. SY6970 builds include
 the register-compatible BQ25896 engine used for common operations. Clean before
@@ -881,6 +924,10 @@ by Texas Instruments.
 The SY6970 backend was cross-checked against the Silergy SY6970 data sheet
 Revision 0.1 (2019) and XPowersLib's `PowersSY6970.hpp`. APowers is not
 affiliated with or endorsed by Silergy.
+
+The IP5306 backend was cross-checked against Injoinic's
+[`IIC_IP5306_REG_V1.4` register document](https://raw.githubusercontent.com/m5stack/M5-Schematic/master/Core/IIC_IP5306_REG_V1.4.pdf),
+hosted by M5Stack. APowers is not affiliated with or endorsed by Injoinic.
 
 ## License
 

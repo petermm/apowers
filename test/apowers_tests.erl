@@ -1976,6 +1976,201 @@ bq27220_explicit_attachment_and_passive_discovery_test() ->
         process_flag(trap_exit, PreviousTrapExit)
     end.
 
+ip5306_explicit_attachment_and_passive_reads_test() ->
+    with_pmic(16#75, #{16#00 => 16#BD}, ip5306, fun(Pmic, Table) ->
+        ?assertEqual({ok, ip5306}, apowers:model(Pmic)),
+        ?assertMatch(
+            {ok, #{chip := ip5306, identity := unverified, address := 16#75}},
+            apowers:probe(Pmic)
+        ),
+        ?assertEqual({ok, #{enabled => boolean}}, apowers:capability(Pmic, charger)),
+        ?assertEqual(
+            {ok, #{boost_keep_on_enabled => boolean}}, apowers:capability(Pmic, power)
+        ),
+        ?assertMatch({ok, #{enabled := true}}, apowers:charger(Pmic)),
+        ?assertMatch({ok, #{boost_keep_on_enabled := false}}, apowers:power_config(Pmic)),
+        ?assertMatch({ok, #{}}, apowers:status(Pmic)),
+        Operations = apowers_test_transport:operations(Table),
+        ?assert(
+            lists:all(
+                fun
+                    ({read, 16#75, _, 1}) -> true;
+                    (_) -> false
+                end,
+                Operations
+            )
+        )
+    end).
+
+ip5306_address_and_discovery_test() ->
+    %% Reject other backends' identity probes too: the test transport returns
+    %% zero for omitted registers, which is a valid BQ25896 part-number code.
+    Table = apowers_test_transport:start(#{
+        16#74 => #{16#00 => 16#BE, 16#14 => 16#FF},
+        16#75 => #{16#00 => 16#BD, 16#14 => 16#FF}
+    }),
+    Options = #{
+        model => ip5306,
+        transport => apowers_test_transport,
+        handle => Table,
+        retry_delay_ms => 0
+    },
+    try
+        ?assertEqual({stop, nack}, apowers:init(Options#{address => 16#76})),
+        {ok, Pmic} = apowers:start_link(Options#{address => 16#74}),
+        try
+            ?assertMatch(
+                {ok, #{identity := unverified, address := 16#74}}, apowers:probe(Pmic)
+            )
+        after
+            apowers:stop(Pmic)
+        end,
+        lists:foreach(
+            fun(AddressOption) ->
+                ?assertMatch(
+                    {stop, {pmic_not_found, _}},
+                    apowers:init(maps:merge(Options#{model := auto}, AddressOption))
+                )
+            end,
+            [#{}, #{address => 16#74}, #{address => 16#75}]
+        )
+    after
+        apowers_test_transport:stop(Table)
+    end.
+
+ip5306_status_flags_test() ->
+    with_pmic(16#75, #{}, ip5306, fun(Pmic, Table) ->
+        lists:foreach(
+            fun({Charge, Full, Load, Charger, IsFull, OutputLoad}) ->
+                apowers_test_transport:put_register(Table, 16#75, 16#70, Charge),
+                apowers_test_transport:put_register(Table, 16#75, 16#71, Full),
+                apowers_test_transport:put_register(Table, 16#75, 16#72, Load),
+                ?assertEqual(
+                    {ok, #{
+                        charger => Charger,
+                        full_charge => IsFull,
+                        output_load => OutputLoad,
+                        battery_current_direction => unknown,
+                        raw => #{charge => Charge, full => Full, load => Load}
+                    }},
+                    apowers:status(Pmic)
+                )
+            end,
+            [
+                {16#F7, 16#F7, 16#FB, not_charging, false, heavy},
+                {0, 16#08, 16#04, not_charging, true, light},
+                {16#08, 0, 0, charging, false, heavy},
+                {16#FF, 16#FF, 16#FF, full, true, light}
+            ]
+        )
+    end).
+
+ip5306_controls_preserve_other_bits_test() ->
+    with_pmic(16#75, #{16#00 => 16#ED}, ip5306, fun(Pmic, Table) ->
+        ok = apowers:configure_charger(Pmic, #{enabled => true}),
+        ?assertEqual(16#FD, apowers_test_transport:register(Table, 16#75, 16#00)),
+        ok = apowers:configure_power(Pmic, #{boost_keep_on_enabled => true}),
+        ?assertEqual(16#FF, apowers_test_transport:register(Table, 16#75, 16#00)),
+        ok = apowers:configure_charger(Pmic, #{enabled => false}),
+        ?assertEqual(16#EF, apowers_test_transport:register(Table, 16#75, 16#00)),
+        ok = apowers:configure_power(Pmic, #{boost_keep_on_enabled => false}),
+        ?assertEqual(16#ED, apowers_test_transport:register(Table, 16#75, 16#00)),
+        ?assertMatch({ok, #{enabled := false}}, apowers:charger(Pmic)),
+        ?assertMatch({ok, #{boost_keep_on_enabled := false}}, apowers:power_config(Pmic)),
+        Before = writes(apowers_test_transport:operations(Table)),
+        ok = apowers:configure_charger(Pmic, #{enabled => false}),
+        ok = apowers:configure_power(Pmic, #{boost_keep_on_enabled => false}),
+        ?assertEqual(Before, writes(apowers_test_transport:operations(Table)))
+    end).
+
+ip5306_invalid_controls_do_no_io_test() ->
+    with_pmic(16#75, #{}, ip5306, fun(Pmic, Table) ->
+        Before = apowers_test_transport:operations(Table),
+        ?assertEqual(ok, apowers:configure_charger(Pmic, #{})),
+        ?assertEqual(ok, apowers:configure_power(Pmic, #{})),
+        ?assertEqual(
+            {error, {unknown_charger_options, [current_ma]}},
+            apowers:configure_charger(Pmic, #{enabled => true, current_ma => 100})
+        ),
+        ?assertEqual(
+            {error, {unknown_power_options, [shutdown]}},
+            apowers:configure_power(Pmic, #{boost_keep_on_enabled => true, shutdown => true})
+        ),
+        ?assertEqual(
+            {error, {invalid_boolean, enabled, 1}},
+            apowers:configure_charger(Pmic, #{enabled => 1})
+        ),
+        ?assertEqual(
+            {error, {invalid_boolean, boost_keep_on_enabled, on}},
+            apowers:configure_power(Pmic, #{boost_keep_on_enabled => on})
+        ),
+        ?assertEqual(
+            {error, {invalid_charger_config, true}}, apowers:configure_charger(Pmic, true)
+        ),
+        ?assertEqual(
+            {error, {invalid_power_config, []}}, apowers:configure_power(Pmic, [])
+        ),
+        ?assertEqual(Before, apowers_test_transport:operations(Table))
+    end).
+
+ip5306_transport_errors_test() ->
+    with_pmic(16#75, #{16#00 => 16#BE}, ip5306, fun(Pmic, Table) ->
+        lists:foreach(
+            fun(Register) ->
+                apowers_test_transport:fail_next_reads(Table, 16#75, Register, 3),
+                ?assertEqual({error, simulated_i2c_failure}, apowers:status(Pmic))
+            end,
+            [16#70, 16#71, 16#72]
+        ),
+        apowers_test_transport:fail_next_reads(Table, 16#75, 16#00, 3),
+        ?assertEqual(
+            {error, simulated_i2c_failure}, apowers:configure_charger(Pmic, #{enabled => false})
+        ),
+        %% A failed read must never be followed by a guessed register write.
+        ?assert(
+            lists:all(
+                fun
+                    ({read, _, _, 1}) -> true;
+                    (_) -> false
+                end,
+                apowers_test_transport:operations(Table)
+            )
+        ),
+        apowers_test_transport:fail_next_writes(Table, 16#75, 16#00, 3),
+        ?assertEqual(
+            {error, simulated_i2c_failure},
+            apowers:configure_power(Pmic, #{boost_keep_on_enabled => false})
+        ),
+        ?assertEqual(16#BE, apowers_test_transport:register(Table, 16#75, 16#00)),
+        ok = apowers:configure_power(Pmic, #{boost_keep_on_enabled => false}),
+        ?assertEqual(16#BC, apowers_test_transport:register(Table, 16#75, 16#00))
+    end).
+
+ip5306_unsupported_features_test() ->
+    with_pmic(16#75, #{}, ip5306, fun(Pmic, Table) ->
+        Before = apowers_test_transport:operations(Table),
+        ?assertEqual({ok, []}, apowers:capability(Pmic, measurements)),
+        ?assertEqual({ok, #{}}, apowers:measurements(Pmic)),
+        ?assertEqual({ok, #{}}, apowers:rails(Pmic)),
+        ?assertEqual({error, {unsupported_rail, boost}}, apowers:rail(Pmic, boost)),
+        ?assertEqual(
+            {error, {unsupported_measurement, battery_percent}},
+            apowers:measurement(Pmic, battery_percent)
+        ),
+        lists:foreach(
+            fun({Feature, Result}) -> ?assertEqual({error, {unsupported, Feature}}, Result) end,
+            [
+                {adc, apowers:configure_adc(Pmic, #{enabled => true})},
+                {otg, apowers:configure_otg(Pmic, #{enabled => true})},
+                {interrupts, apowers:enable_interrupts(Pmic, [key_pressed])},
+                {interrupts, apowers:interrupt_status(Pmic)},
+                {sleep, apowers:sleep(Pmic)},
+                {shutdown, apowers:shutdown(Pmic)}
+            ]
+        ),
+        ?assertEqual(Before, apowers_test_transport:operations(Table))
+    end).
+
 bq25896_non_family_features_are_explicitly_unsupported_test() ->
     with_pmic(16#6B, bq25896(), bq25896, fun(Pmic, _Table) ->
         ?assertEqual({error, {unsupported, power_key}}, apowers:power_key_policy(Pmic)),

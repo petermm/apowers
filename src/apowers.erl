@@ -88,7 +88,7 @@
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 
 -type device() :: pid() | atom().
--type model() :: axp192 | axp202 | axp2101 | bq25896 | bq27220 | sy6970 | analog.
+-type model() :: axp192 | axp202 | axp2101 | bq25896 | bq27220 | ip5306 | sy6970 | analog.
 -type model_option() :: auto | model().
 -type rail() :: atom().
 -type measurement_channel() :: atom().
@@ -607,9 +607,11 @@ backend(axp202) -> {ok, apowers_axp202};
 backend(axp2101) -> {ok, apowers_axp2101};
 backend(bq25896) -> {ok, apowers_bq25896};
 backend(bq27220) -> {ok, apowers_bq27220};
+backend(ip5306) -> {ok, apowers_ip5306};
 backend(sy6970) -> {ok, apowers_sy6970};
 backend(Model) -> {error, {unsupported_model, Model}}.
 
+%% IP5306 has no documented chip identity and must be selected explicitly.
 backends() ->
     [
         apowers_axp192,
